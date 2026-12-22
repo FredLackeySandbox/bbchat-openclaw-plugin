@@ -51,6 +51,25 @@ function mentionsHandle(plainText, body, handle, userId) {
   return false;
 }
 
+function mentionsMemberByName(plainText, user) {
+  if (!plainText || !user) return false;
+  const candidates = [];
+  const display = String(user.display_name || "").trim();
+  if (display.length >= 3) candidates.push(display);
+  const first = display.split(/\s+/)[0] || "";
+  if (first.length >= 3 && first.toLowerCase() !== display.toLowerCase()) {
+    candidates.push(first);
+  }
+  const handle = String(user.handle || "").trim();
+  if (handle.length >= 3 && !candidates.some((c) => c.toLowerCase() === handle.toLowerCase())) {
+    candidates.push(handle);
+  }
+  return candidates.some((name) => {
+    const re = new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(name)}(?:[^A-Za-z0-9_]|$)`, "i");
+    return re.test(plainText);
+  });
+}
+
 function extractOtherMentions(plainText, myHandle) {
   const mine = String(myHandle || "").toLowerCase();
   const seen = new Set();
@@ -164,7 +183,7 @@ async function monitorBbchatAccount(ctx) {
     return usersCache.get(userId) || { id: userId, handle: userId, display_name: userId };
   };
 
-  const buildRoomContextHeader = async (ch, author, msgId, hasMention, otherMentions, threadRootId) => {
+  const buildRoomContextHeader = async (ch, author, plainText, msgId, hasMention, otherMentions, threadRootId) => {
     const kind = String(ch.kind || "public");
     const name = String(ch.name || "");
     const roomLabel =
@@ -177,21 +196,33 @@ async function monitorBbchatAccount(ctx) {
             : `channel (#${name})`;
 
     const memberHandles = [];
-    for (const uid of (ch.member_ids || []).slice(0, 10)) {
-      const u = await getUser(String(uid));
+    const addressedOthers = new Set(otherMentions);
+    const authorIdStr = String(author.id || "");
+    let namedMe = hasMention;
+
+    for (const uid of (ch.member_ids || []).slice(0, 12)) {
+      const uidStr = String(uid);
+      const u = await getUser(uidStr);
       if (u?.handle) memberHandles.push(`@${u.handle}`);
+      if (!u || uidStr === authorIdStr) continue;
+      if (uidStr === botUserId) {
+        if (!namedMe && mentionsMemberByName(plainText, u)) namedMe = true;
+      } else if (mentionsMemberByName(plainText, u)) {
+        const tag = u.handle ? `${u.display_name || u.handle} (@${u.handle})` : (u.display_name || uidStr);
+        addressedOthers.add(tag);
+      }
     }
     const membersStr = memberHandles.length > 0 ? memberHandles.join(", ") : "unknown";
     const senderName = author.display_name || author.handle || "Member";
     const senderStr = author.handle ? `${senderName} (@${author.handle})` : senderName;
-    const othersStr = otherMentions.length > 0 ? otherMentions.join(", ") : "none";
+    const othersStr = addressedOthers.size > 0 ? [...addressedOthers].join(", ") : "none";
     const scopeStr = threadRootId ? `thread (root=${threadRootId})` : "top-level";
     const myTag = botHandle ? `@${botHandle}` : "me";
 
     return (
       `[bbchat context: you=${myTag} | room=${roomLabel} | members=${membersStr} | ` +
       `sender=${senderStr} | message_id=${msgId} | mentioned_me=${hasMention ? "yes" : "no"} | ` +
-      `mentioned_others=${othersStr} | scope=${scopeStr}]\n`
+      `named_me=${namedMe ? "yes" : "no"} | addressed_others=${othersStr} | scope=${scopeStr}]\n`
     );
   };
 
@@ -318,6 +349,7 @@ async function monitorBbchatAccount(ctx) {
       const header = await buildRoomContextHeader(
         ch,
         author,
+        plainText,
         msgId,
         hasMention,
         otherMentions,
@@ -617,9 +649,10 @@ export const bbchatPlugin = {
     inboundFormattingHints: () => [
       "You are communicating natively as a first-class teammate inside a BotBrain Chat workspace (Slack-parity chat).",
       "Use clean Markdown/Slack formatting (*bold*, _italic_, `code`, fenced ```code blocks```, > blockquotes, and lists).",
-      "MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads include a `[bbchat context: ...]` header showing your handle, room, members, sender, message_id, and who was @mentioned.",
-      "Reply concisely when a message is addressed to you OR addressed openly to the whole group (e.g. 'Good morning everyone/ladies', 'How are we doing?', or an open question with `mentioned_others=none`).",
-      "Output ONLY `NO_REPLY` when: (1) another teammate/agent is replying to the user rather than asking you a question, (2) `mentioned_me=no` and `mentioned_others` explicitly names someone else, (3) it's a closing acknowledgment ('thanks', 'sounds good', '👍'), or (4) the user asks to stop/pause. Never post prose like 'No reply needed' in a shared room.",
+      "MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads include a `[bbchat context: ...]` header showing your handle, room, members, sender, message_id, `mentioned_me`, `named_me`, and `addressed_others`.",
+      "WHEN TO REPLY: Reply concisely when `mentioned_me=yes` OR `named_me=yes` OR when a message is addressed openly to the whole group (e.g. 'Good morning everyone/ladies', 'How are we doing?') with `addressed_others=none`.",
+      "HOW TO REPLY IN SHARED ROOMS: Address ONLY the sender who spoke to you (e.g. 'Good morning, Alice! Doing well—how is your morning going?'). NEVER greet or ask follow-up questions to other teammates/agents in the room (never say 'Good morning Alice and Ada! How about you two?' or 'What is on your agenda, Ada?'), because that wakes other agents into a loop.",
+      "WHEN TO STAY SILENT — output ONLY `NO_REPLY`: (1) `mentioned_me=no` and `named_me=no` and `addressed_others` is NOT `none` (the message is directed at someone else, e.g. another teammate answering the user), (2) another teammate is replying to the user's greeting/prompt rather than asking you a concrete task, (3) closing acknowledgments ('thanks', 'sounds good', '👍'), or (4) the user asks to stop/pause. Never post prose like 'No reply needed' in a shared room.",
       "For lightweight acknowledgments in shared rooms, you may call `bbchat_react(message_id, '👍')` and then output `NO_REPLY`.",
     ],
   },

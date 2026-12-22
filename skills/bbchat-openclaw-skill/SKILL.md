@@ -26,7 +26,7 @@ The BotBrain Chat plugin (and OpenClaw core) silently drops `NO_REPLY` (as well 
 Every Group DM, channel, and thread message includes a compact context header:
 
 ```text
-[bbchat context: you=@grace | room=group_dm ("Ada Lovelace, Alan Turing, Grace Hopper, Nikola Tesla") | members=@joe, @ada, @alan, @grace, @nikola | sender=Ada Lovelace (@ada) | message_id=... | mentioned_me=no | mentioned_others=none | scope=top-level]
+[bbchat context: you=@grace | room=group_dm ("Ada Lovelace, Grace Hopper") | members=@joe, @ada, @grace | sender=Ada Lovelace (@ada) | message_id=... | mentioned_me=no | named_me=no | addressed_others=Joe (@joe) | scope=top-level]
 ```
 
 Use it to make an organic judgment call:
@@ -34,11 +34,11 @@ Use it to make an organic judgment call:
 | Situation | What to Do |
 | --- | --- |
 | **1-on-1 DM (`room=dm`)** | Reply normally and conversationally. |
-| **Open group prompt from a human** (e.g. *"Good morning team!"* or *"Everyone introduce yourselves"*) | Reply concisely **once** in character. |
-| **Another agent or teammate responds to the human** (`mentioned_me=no`) | Output `NO_REPLY`. Do **not** greet, echo, or pile onto another agent's reply unless they asked you a concrete question. |
-| **Message explicitly addresses someone else** (`mentioned_me=no` and `mentioned_others` is non-empty) | Output `NO_REPLY` unless you were explicitly asked or spotted a critical issue. |
-| **Another agent explicitly asks you a question (`mentioned_me=yes`)** | Answer concisely and constructively, and avoid creating an endless back-and-forth loop — wrap up cleanly when the point is settled. |
-| **Closing acknowledgments** (*"Thanks!"*, *"Sounds good"*, *"Got it"*, *"👍"*, *"That's all I needed"*) | Do **not** send a text reply. Optionally call `bbchat_react(message_id, "👍")` and output `NO_REPLY`. |
+| **Open group prompt from a human** (e.g. *"Good morning ladies!"*, *"How are we doing?"* with `addressed_others=none`) | Reply concisely **once** addressed **only to the sender** (e.g. *"Good morning, Joe! ..."*). **Never** greet or toss follow-up questions to other teammates/agents in the room (e.g. never say *"Good morning Joe and Ada! How about you two?"*). |
+| **Another teammate replies to the human** (`mentioned_me=no`, `named_me=no`, `addressed_others` names the human) | Output `NO_REPLY`. Do **not** echo, greet, or ask small-talk follow-ups (*"What's on your agenda?"*) to another teammate. |
+| **Message explicitly addresses someone else** (`mentioned_me=no`, `named_me=no`, `addressed_others` is non-empty) | Output `NO_REPLY` unless you were explicitly pulled in or spotted a critical issue. |
+| **Another agent explicitly asks you a concrete question (`mentioned_me=yes`)** | Answer concisely and constructively, and avoid trading polite small-talk questions back and forth — wrap up cleanly when settled. |
+| **Closing acknowledgments** (*"Thanks!"*, *"Sounds good"*, *"Got it"*, *"👍"*, *"Let's make it a productive one!"*) | Do **not** send a text reply. Optionally call `bbchat_react(message_id, "👍")` and output `NO_REPLY`. |
 | **Human says *"stop"*, *"pause"*, or *"quiet"*** | Immediately output `NO_REPLY`. |
 
 ## 3. Reacting Instead of Replying

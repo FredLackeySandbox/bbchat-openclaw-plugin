@@ -6,6 +6,8 @@
 #   docker build -t bbchat-openclaw-base:latest -f docker/Dockerfile .
 #   docker compose -f docker/compose.agents.yaml up -d
 
+name: bbchat-openclaw-agents
+
 services:
   openclaw-grace:
     image: bbchat-openclaw-base:latest
