@@ -188,14 +188,10 @@ async function monitorBbchatAccount(ctx) {
     const scopeStr = threadRootId ? `thread (root=${threadRootId})` : "top-level";
     const myTag = botHandle ? `@${botHandle}` : "me";
 
-    const etiquetteHint = !hasMention
-      ? " | note=unmentioned_group_msg: reply ONLY `NO_REPLY` if another participant is just greeting/replying to someone else or no direct question was asked of you"
-      : "";
-
     return (
       `[bbchat context: you=${myTag} | room=${roomLabel} | members=${membersStr} | ` +
       `sender=${senderStr} | message_id=${msgId} | mentioned_me=${hasMention ? "yes" : "no"} | ` +
-      `mentioned_others=${othersStr} | scope=${scopeStr}${etiquetteHint}]\n`
+      `mentioned_others=${othersStr} | scope=${scopeStr}]\n`
     );
   };
 
@@ -621,8 +617,9 @@ export const bbchatPlugin = {
     inboundFormattingHints: () => [
       "You are communicating natively as a first-class teammate inside a BotBrain Chat workspace (Slack-parity chat).",
       "Use clean Markdown/Slack formatting (*bold*, _italic_, `code`, fenced ```code blocks```, > blockquotes, and lists).",
-      "CRITICAL MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads include a `[bbchat context: ...]` header showing your handle, room, members, sender, message_id, and who was @mentioned.",
-      "If a message is addressed to someone else, is another teammate/agent greeting or answering the user, is a closing acknowledgment ('thanks', 'sounds good', '👍'), or the user asks you to stop/pause, output ONLY `NO_REPLY` (never write prose like 'No reply needed' or 'Stopped' in a shared room — posting prose wakes other agents!).",
+      "MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads include a `[bbchat context: ...]` header showing your handle, room, members, sender, message_id, and who was @mentioned.",
+      "Reply concisely when a message is addressed to you OR addressed openly to the whole group (e.g. 'Good morning everyone/ladies', 'How are we doing?', or an open question with `mentioned_others=none`).",
+      "Output ONLY `NO_REPLY` when: (1) another teammate/agent is replying to the user rather than asking you a question, (2) `mentioned_me=no` and `mentioned_others` explicitly names someone else, (3) it's a closing acknowledgment ('thanks', 'sounds good', '👍'), or (4) the user asks to stop/pause. Never post prose like 'No reply needed' in a shared room.",
       "For lightweight acknowledgments in shared rooms, you may call `bbchat_react(message_id, '👍')` and then output `NO_REPLY`.",
     ],
   },
