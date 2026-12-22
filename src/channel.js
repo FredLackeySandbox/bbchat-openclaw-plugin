@@ -16,12 +16,43 @@ const NO_REPLY_RE =
   /^\s*(?:[`*_~]*)(?:\[\[\s*NO_REPLY\s*\]\]|\[\s*NO_REPLY\s*\]|NO_REPLY|<\s*no_reply\s*\/?>)(?:[`*_~]*)\s*$/i;
 
 const INTERNAL_NOTICE_PREFIXES = [
-  "⚡ Interrupting current task",
-  "↪ Redirected current run",
+  "⚡ interrupting current task",
+  "↪ redirected current run",
   "[interrupt:",
-  "Stopped before this turn started.",
-  "Operation interrupted: retrying empty response",
-  "💾 Self-improvement review",
+  "stopped before this turn started.",
+  "operation interrupted: retrying empty response",
+  "💾 self-improvement review",
+];
+
+const EXACT_STATUS_PHRASES = [
+  "compressing context",
+  "context compacted",
+  "context compressed",
+  "unable to compact context",
+  "failed to compact context",
+  "compacting context",
+  "compacting conversation",
+  "compacting history",
+  "compacting session",
+  "compacting memory",
+  "conversation compacted",
+  "session compacted",
+  "summarizing context",
+  "summarizing conversation",
+];
+
+const PROVIDER_ERROR_PREFIXES = [
+  "⚠️ error:",
+  "⚠ error:",
+  "❌ error:",
+  "the model request failed.",
+  "cannot reach the model provider",
+  "failed to reach model provider",
+  "model provider error",
+  "provider error:",
+  "upstream provider error",
+  "llm request failed",
+  "api request failed",
 ];
 
 export function isSilentNoReply(text) {
@@ -29,9 +60,22 @@ export function isSilentNoReply(text) {
   return NO_REPLY_RE.test(String(text).trim());
 }
 
+function lineIsStatusNotice(ln) {
+  if (INTERNAL_NOTICE_PREFIXES.some((p) => ln.startsWith(p))) return true;
+  if (PROVIDER_ERROR_PREFIXES.some((p) => ln.startsWith(p))) return true;
+  return EXACT_STATUS_PHRASES.some(
+    (phrase) => ln === phrase || (ln.startsWith(phrase) && ".!:([—-".includes(ln[phrase.length])),
+  );
+}
+
 export function isInternalNotice(text) {
-  const s = String(text || "").trim();
-  return INTERNAL_NOTICE_PREFIXES.some((p) => s.startsWith(p));
+  const lines = String(text || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim().toLowerCase())
+    .filter(Boolean);
+  if (lines.length === 0) return false;
+  if (PROVIDER_ERROR_PREFIXES.some((p) => lines[0].startsWith(p))) return true;
+  return lines.every(lineIsStatusNotice);
 }
 
 function escapeRegExp(s) {
@@ -435,7 +479,10 @@ async function monitorBbchatAccount(ctx) {
                   log.debug?.(`[bbchat:${account.accountId}] suppressed silent NO_REPLY in ${channelId}`);
                   return { visibleReplySent: false };
                 }
-                if (!isDirect1on1 && isInternalNotice(replyText)) {
+                if (isInternalNotice(replyText)) {
+                  log.warn?.(
+                    `[bbchat:${account.accountId}] suppressed internal health/provider notice in ${channelId}: ${replyText.trim().split(/\r?\n/)[0].slice(0, 140)}`,
+                  );
                   return { visibleReplySent: false };
                 }
                 const targetThread = isAnyDm ? threadRootId : effectiveThreadId;
