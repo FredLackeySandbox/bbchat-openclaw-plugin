@@ -94,6 +94,7 @@ Every setting can be configured in `openclaw.json` under `channels.bbchat` or vi
 | `freeResponseChannels` | `BBCHAT_FREE_RESPONSE_CHANNELS` | — | Comma-separated channel names or UUIDs that wake without `@mention` |
 | `allowedChannels` | `BBCHAT_ALLOWED_CHANNELS` | — | Optional channel allowlist (names or UUIDs) |
 | `threadBackfillLimit` | `BBCHAT_THREAD_BACKFILL_LIMIT` | `20` | Prior thread messages to fetch on cold-start mid-thread wake |
+| `groupDebounceMs` | `BBCHAT_GROUP_DEBOUNCE_MS` | `2500` | Coalescing window (ms) for unmentioned Group DM / channel bursts (`0` disables; 1-on-1 DMs & `@mentions` always fire immediately) |
 | `maxUnmentionedBurst` | `BBCHAT_MAX_UNMENTIONED_BURST` | `6` | Safety circuit-breaker: max unmentioned replies per room/thread in 60s (`0` disables) |
 
 ---

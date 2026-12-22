@@ -104,6 +104,11 @@ export function resolveBbchatAccount(cfg, accountId = DEFAULT_ACCOUNT_ID) {
     10,
   );
 
+  const groupDebounceMs = Number.parseInt(
+    String(merged.groupDebounceMs ?? process.env.BBCHAT_GROUP_DEBOUNCE_MS ?? "2500"),
+    10,
+  );
+
   return {
     accountId,
     name: merged.name || "BotBrain Chat",
@@ -128,6 +133,7 @@ export function resolveBbchatAccount(cfg, accountId = DEFAULT_ACCOUNT_ID) {
     allowedChannels: parseCsvSet(merged.allowedChannels ?? process.env.BBCHAT_ALLOWED_CHANNELS ?? ""),
     maxUnmentionedBurst: Number.isFinite(maxUnmentionedBurst) ? maxUnmentionedBurst : 6,
     threadBackfillLimit: Number.isFinite(threadBackfillLimit) ? threadBackfillLimit : 20,
+    groupDebounceMs: Number.isFinite(groupDebounceMs) && groupDebounceMs >= 0 ? groupDebounceMs : 2500,
     homeChannel: String(merged.homeChannel || process.env.BBCHAT_HOME_CHANNEL || "").trim(),
     config: merged,
   };
