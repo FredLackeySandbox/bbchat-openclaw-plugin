@@ -1,0 +1,16 @@
+{
+  "id": "bbchat",
+  "name": "BotBrain Chat",
+  "description": "First-class native BotBrain Chat channel plugin for OpenClaw (WebSocket + REST, threads, reactions, and organic multi-agent etiquette).",
+  "version": "0.1.0",
+  "categories": ["channels"],
+  "channels": ["bbchat"],
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "properties": {}
+  }
+}

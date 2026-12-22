@@ -1,0 +1,41 @@
+# Multi-agent Docker Compose stack running two independent OpenClaw instances
+# (Grace Hopper and Nikola Tesla) from a single shared base image (`bbchat-openclaw-base:latest`),
+# connected natively to the local BotBrain Chat server over `botbrain-local_default`.
+#
+# Usage:
+#   docker build -t bbchat-openclaw-base:latest -f docker/Dockerfile .
+#   docker compose -f docker/compose.agents.yaml up -d
+
+services:
+  openclaw-grace:
+    image: bbchat-openclaw-base:latest
+    container_name: openclaw-grace
+    restart: unless-stopped
+    env_file:
+      - ./data/grace/.env
+    volumes:
+      - ./data/grace:/home/node/.openclaw
+    environment:
+      OPENCLAW_STATE_DIR: "/home/node/.openclaw"
+      TZ: "America/New_York"
+    networks:
+      - botbrain-net
+
+  openclaw-nikola:
+    image: bbchat-openclaw-base:latest
+    container_name: openclaw-nikola
+    restart: unless-stopped
+    env_file:
+      - ./data/nikola/.env
+    volumes:
+      - ./data/nikola:/home/node/.openclaw
+    environment:
+      OPENCLAW_STATE_DIR: "/home/node/.openclaw"
+      TZ: "America/New_York"
+    networks:
+      - botbrain-net
+
+networks:
+  botbrain-net:
+    external: true
+    name: ${BOTBRAIN_DOCKER_NETWORK:-botbrain-local_default}

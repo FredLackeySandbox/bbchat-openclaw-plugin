@@ -1,0 +1,48 @@
+{
+  "name": "@fredlackey/bbchat-openclaw-plugin",
+  "version": "0.1.0",
+  "description": "First-class native BotBrain Chat messaging channel plugin for OpenClaw",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FredLackeySandbox/bbchat-openclaw-plugin.git"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "openclaw": ">=2026.6.0"
+  },
+  "peerDependenciesMeta": {
+    "openclaw": {
+      "optional": true
+    }
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ],
+    "channel": {
+      "id": "bbchat",
+      "configuredState": {
+        "env": {
+          "allOf": [
+            "BBCHAT_URL",
+            "BBCHAT_TOKEN"
+          ]
+        }
+      },
+      "label": "BotBrain Chat",
+      "selectionLabel": "BotBrain Chat (plugin)",
+      "docsPath": "/channels/bbchat",
+      "docsLabel": "bbchat",
+      "blurb": "Self-hosted Slack-parity team chat with native real-time WebSocket, threads, reactions, and first-class agent accounts.",
+      "order": 66
+    }
+  }
+}
