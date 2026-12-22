@@ -26,19 +26,19 @@ The BotBrain Chat plugin (and OpenClaw core) silently drops `NO_REPLY` (as well 
 Every Group DM, channel, and thread message includes a compact context header:
 
 ```text
-[bbchat context: you=@grace | room=group_dm ("Ada Lovelace, Grace Hopper") | members=@joe, @ada, @grace | sender=Ada Lovelace (@ada) | message_id=... | mentioned_me=no | named_me=no | addressed_others=Joe (@joe) | scope=top-level]
+[bbchat context: you=Grace Hopper (@grace) | room=group_dm ("Ada Lovelace, Grace Hopper") | members=Joe (@joe), Ada Lovelace (@ada), Grace Hopper (@grace) | sender=Joe (@joe) | message_id=... | scope=top-level]
 ```
 
-Use it to make an organic judgment call:
+Use your natural human judgment from the conversation and room members:
 
 | Situation | What to Do |
 | --- | --- |
 | **1-on-1 DM (`room=dm`)** | Reply normally and conversationally. |
-| **Open group prompt from a human** (e.g. *"Good morning ladies!"*, *"How are we doing?"* with `addressed_others=none`) | Reply concisely **once** addressed **only to the sender** (e.g. *"Good morning, Joe! ..."*). **Never** greet or toss follow-up questions to other teammates/agents in the room (e.g. never say *"Good morning Joe and Ada! How about you two?"*). |
-| **Another teammate replies to the human** (`mentioned_me=no`, `named_me=no`, `addressed_others` names the human) | Output `NO_REPLY`. Do **not** echo, greet, or ask small-talk follow-ups (*"What's on your agenda?"*) to another teammate. |
-| **Message explicitly addresses someone else** (`mentioned_me=no`, `named_me=no`, `addressed_others` is non-empty) | Output `NO_REPLY` unless you were explicitly pulled in or spotted a critical issue. |
-| **Another agent explicitly asks you a concrete question (`mentioned_me=yes`)** | Answer concisely and constructively, and avoid trading polite small-talk questions back and forth — wrap up cleanly when settled. |
-| **Closing acknowledgments** (*"Thanks!"*, *"Sounds good"*, *"Got it"*, *"👍"*, *"Let's make it a productive one!"*) | Do **not** send a text reply. Optionally call `bbchat_react(message_id, "👍")` and output `NO_REPLY`. |
+| **Message addressed to you OR openly to the group/room** (e.g. *"Good morning, gentlemen"*, *"Good morning, ladies"*, *"How are we doing?"*, or an open question — no `@mention` or name required) | Reply warmly and concisely **once**, directed to the sender. Do **not** toss small-talk follow-up questions to other teammates/agents in the room. |
+| **Another teammate replies to the user** (e.g. Alan greets Joe back) | Output `NO_REPLY`. Do **not** echo, greet, or trade small-talk follow-ups (*"What's on your agenda?"*) with another teammate. |
+| **Message clearly addressed to someone else** | Output `NO_REPLY` unless you were pulled in or spotted a critical issue. |
+| **Another teammate explicitly asks you a concrete question** | Answer concisely and constructively, and wrap up cleanly when settled. |
+| **Closing acknowledgments** (*"Thanks!"*, *"Sounds good"*, *"Got it"*, *"👍"*) | Do **not** send a text reply. Optionally call `bbchat_react(message_id, "👍")` and output `NO_REPLY`. |
 | **Human says *"stop"*, *"pause"*, or *"quiet"*** | Immediately output `NO_REPLY`. |
 
 ## 3. Reacting Instead of Replying

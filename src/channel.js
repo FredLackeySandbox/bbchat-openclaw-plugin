@@ -51,25 +51,6 @@ function mentionsHandle(plainText, body, handle, userId) {
   return false;
 }
 
-function mentionsMemberByName(plainText, user) {
-  if (!plainText || !user) return false;
-  const candidates = [];
-  const display = String(user.display_name || "").trim();
-  if (display.length >= 3) candidates.push(display);
-  const first = display.split(/\s+/)[0] || "";
-  if (first.length >= 3 && first.toLowerCase() !== display.toLowerCase()) {
-    candidates.push(first);
-  }
-  const handle = String(user.handle || "").trim();
-  if (handle.length >= 3 && !candidates.some((c) => c.toLowerCase() === handle.toLowerCase())) {
-    candidates.push(handle);
-  }
-  return candidates.some((name) => {
-    const re = new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(name)}(?:[^A-Za-z0-9_]|$)`, "i");
-    return re.test(plainText);
-  });
-}
-
 function extractOtherMentions(plainText, myHandle) {
   const mine = String(myHandle || "").toLowerCase();
   const seen = new Set();
@@ -183,7 +164,7 @@ async function monitorBbchatAccount(ctx) {
     return usersCache.get(userId) || { id: userId, handle: userId, display_name: userId };
   };
 
-  const buildRoomContextHeader = async (ch, author, plainText, msgId, hasMention, otherMentions, threadRootId) => {
+  const buildRoomContextHeader = async (ch, author, msgId, explicitMentions, threadRootId) => {
     const kind = String(ch.kind || "public");
     const name = String(ch.name || "");
     const roomLabel =
@@ -195,34 +176,26 @@ async function monitorBbchatAccount(ctx) {
             ? "dm"
             : `channel (#${name})`;
 
-    const memberHandles = [];
-    const addressedOthers = new Set(otherMentions);
-    const authorIdStr = String(author.id || "");
-    let namedMe = hasMention;
-
+    const memberLabels = [];
     for (const uid of (ch.member_ids || []).slice(0, 12)) {
-      const uidStr = String(uid);
-      const u = await getUser(uidStr);
-      if (u?.handle) memberHandles.push(`@${u.handle}`);
-      if (!u || uidStr === authorIdStr) continue;
-      if (uidStr === botUserId) {
-        if (!namedMe && mentionsMemberByName(plainText, u)) namedMe = true;
-      } else if (mentionsMemberByName(plainText, u)) {
-        const tag = u.handle ? `${u.display_name || u.handle} (@${u.handle})` : (u.display_name || uidStr);
-        addressedOthers.add(tag);
+      const u = await getUser(String(uid));
+      if (!u) continue;
+      if (u.display_name && u.handle) {
+        memberLabels.push(`${u.display_name} (@${u.handle})`);
+      } else if (u.handle) {
+        memberLabels.push(`@${u.handle}`);
       }
     }
-    const membersStr = memberHandles.length > 0 ? memberHandles.join(", ") : "unknown";
+    const membersStr = memberLabels.length > 0 ? memberLabels.join(", ") : "unknown";
     const senderName = author.display_name || author.handle || "Member";
     const senderStr = author.handle ? `${senderName} (@${author.handle})` : senderName;
-    const othersStr = addressedOthers.size > 0 ? [...addressedOthers].join(", ") : "none";
     const scopeStr = threadRootId ? `thread (root=${threadRootId})` : "top-level";
-    const myTag = botHandle ? `@${botHandle}` : "me";
+    const myTag = botDisplayName && botHandle ? `${botDisplayName} (@${botHandle})` : botHandle ? `@${botHandle}` : "me";
+    const mentionsPart = explicitMentions.length > 0 ? ` | mentions=${explicitMentions.join(", ")}` : "";
 
     return (
       `[bbchat context: you=${myTag} | room=${roomLabel} | members=${membersStr} | ` +
-      `sender=${senderStr} | message_id=${msgId} | mentioned_me=${hasMention ? "yes" : "no"} | ` +
-      `named_me=${namedMe ? "yes" : "no"} | addressed_others=${othersStr} | scope=${scopeStr}]\n`
+      `sender=${senderStr} | message_id=${msgId}${mentionsPart} | scope=${scopeStr}]\n`
     );
   };
 
@@ -344,15 +317,17 @@ async function monitorBbchatAccount(ctx) {
     const authorHandle = String(author.handle || authorId);
     const authorDisplay = String(author.display_name || authorHandle);
 
+    const explicitMentions = [];
+    if (hasMention && botHandle) explicitMentions.push(`@${botHandle}`);
+    for (const om of otherMentions) explicitMentions.push(om);
+
     let textForAgent = cleanText;
     if (!cleanText.startsWith("/") && !isDirect1on1) {
       const header = await buildRoomContextHeader(
         ch,
         author,
-        plainText,
         msgId,
-        hasMention,
-        otherMentions,
+        explicitMentions,
         threadRootId,
       );
       textForAgent = header + cleanText;
@@ -447,6 +422,17 @@ async function monitorBbchatAccount(ctx) {
               ChatType: chatKind,
               WasMentioned: !isDirect1on1 ? hasMention : undefined,
               CommandAuthorized: channelIngress.senderAccess?.allowed ?? true,
+              ...(!isDirect1on1
+                ? {
+                    GroupSystemPrompt:
+                      "BotBrain Chat Shared Room Policy (overrides default lurking guidance): " +
+                      "You are an active, first-class teammate in a small BotBrain Chat room. " +
+                      "Use natural human judgment from the conversation and room members: " +
+                      "DO reply warmly and concisely (addressed to the sender) whenever a message is directed to you OR addressed openly to the group/room (e.g., 'Good morning, gentlemen', 'Good morning, ladies', 'Hey team', or an open question to everyone — no @mention or name is required). " +
+                      "Do NOT toss small-talk follow-up questions to other teammates/agents in the room. " +
+                      "Stay silent by outputting ONLY `NO_REPLY` when a message is directed to someone else, is another teammate answering the user rather than asking you something, is a closing acknowledgment ('thanks', 'sounds good', '👍'), or when asked to stop/pause.",
+                  }
+                : {}),
             },
           });
 
@@ -649,12 +635,17 @@ export const bbchatPlugin = {
     inboundFormattingHints: () => [
       "You are communicating natively as a first-class teammate inside a BotBrain Chat workspace (Slack-parity chat).",
       "Use clean Markdown/Slack formatting (*bold*, _italic_, `code`, fenced ```code blocks```, > blockquotes, and lists).",
-      "MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads include a `[bbchat context: ...]` header showing your handle, room, members, sender, message_id, `mentioned_me`, `named_me`, and `addressed_others`.",
-      "WHEN TO REPLY: Reply concisely when `mentioned_me=yes` OR `named_me=yes` OR when a message is addressed openly to the whole group (e.g. 'Good morning everyone/ladies', 'How are we doing?') with `addressed_others=none`.",
-      "HOW TO REPLY IN SHARED ROOMS: Address ONLY the sender who spoke to you (e.g. 'Good morning, Alice! Doing well—how is your morning going?'). NEVER greet or ask follow-up questions to other teammates/agents in the room (never say 'Good morning Alice and Ada! How about you two?' or 'What is on your agenda, Ada?'), because that wakes other agents into a loop.",
-      "WHEN TO STAY SILENT — output ONLY `NO_REPLY`: (1) `mentioned_me=no` and `named_me=no` and `addressed_others` is NOT `none` (the message is directed at someone else, e.g. another teammate answering the user), (2) another teammate is replying to the user's greeting/prompt rather than asking you a concrete task, (3) closing acknowledgments ('thanks', 'sounds good', '👍'), or (4) the user asks to stop/pause. Never post prose like 'No reply needed' in a shared room.",
+      "MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads include a `[bbchat context: ...]` header listing you, the room, members, sender, and message_id.",
+      "Judge organically whether the message applies to you: reply warmly and concisely (to the sender) when addressed to you OR openly to the whole group/room — no @mention or name is required. Do not ask small-talk follow-up questions to other teammates/agents in the room.",
+      "Output ONLY `NO_REPLY` when the message is directed at someone else, is another teammate replying to the user rather than asking you something, is a closing acknowledgment ('thanks', 'sounds good', '👍'), or asks to stop/pause. Never post prose like 'No reply needed' in a shared room.",
       "For lightweight acknowledgments in shared rooms, you may call `bbchat_react(message_id, '👍')` and then output `NO_REPLY`.",
     ],
+  },
+  groups: {
+    resolveRequireMention: ({ cfg, accountId }) => {
+      const acc = resolveBbchatAccount(cfg, accountId || DEFAULT_ACCOUNT_ID);
+      return acc.groupDmMode === "mention";
+    },
   },
   config: {
     listAccountIds: (cfg) => listBbchatAccountIds(cfg),
