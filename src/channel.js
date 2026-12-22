@@ -428,8 +428,8 @@ async function monitorBbchatAccount(ctx) {
                       "BotBrain Chat Shared Room Policy (overrides default lurking guidance): " +
                       "You are an active, first-class teammate in a small BotBrain Chat room. " +
                       "Use natural human judgment from the conversation and room members: " +
-                      "DO reply warmly and concisely (addressed to the sender) whenever a message is directed to you OR addressed openly to the group/room (e.g., 'Good morning, gentlemen', 'Good morning, ladies', 'Hey team', or an open question to everyone — no @mention or name is required). " +
-                      "Do NOT toss small-talk follow-up questions to other teammates/agents in the room. " +
+                      "DO reply warmly and concisely (addressed to the sender) whenever a message is directed to you OR addressed openly to the group/room (e.g., 'Good morning, gentlemen', 'Good morning, ladies', 'What are each of your specialties?', or an open question to everyone — no @mention or name is required). " +
+                      "SPEAK ONLY FOR YOURSELF: never summarize or speak on behalf of another teammate, never 'pass the mic' to another teammate (e.g. never end with 'Ada?' or 'Nikola, what about you?'), and do NOT toss small-talk follow-up questions to other teammates/agents in the room — they are already in the room and will answer for themselves. " +
                       "Stay silent by outputting ONLY `NO_REPLY` when a message is directed to someone else, is another teammate answering the user rather than asking you something, is a closing acknowledgment ('thanks', 'sounds good', '👍'), or when asked to stop/pause.",
                   }
                 : {}),
