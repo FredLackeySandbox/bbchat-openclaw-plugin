@@ -21,6 +21,7 @@ const INTERNAL_NOTICE_PREFIXES = [
   "[interrupt:",
   "Stopped before this turn started.",
   "Operation interrupted: retrying empty response",
+  "💾 Self-improvement review",
 ];
 
 export function isSilentNoReply(text) {
@@ -187,10 +188,14 @@ async function monitorBbchatAccount(ctx) {
     const scopeStr = threadRootId ? `thread (root=${threadRootId})` : "top-level";
     const myTag = botHandle ? `@${botHandle}` : "me";
 
+    const etiquetteHint = !hasMention
+      ? " | note=unmentioned_group_msg: reply ONLY `NO_REPLY` if another participant is just greeting/replying to someone else or no direct question was asked of you"
+      : "";
+
     return (
       `[bbchat context: you=${myTag} | room=${roomLabel} | members=${membersStr} | ` +
       `sender=${senderStr} | message_id=${msgId} | mentioned_me=${hasMention ? "yes" : "no"} | ` +
-      `mentioned_others=${othersStr} | scope=${scopeStr}]\n`
+      `mentioned_others=${othersStr} | scope=${scopeStr}${etiquetteHint}]\n`
     );
   };
 

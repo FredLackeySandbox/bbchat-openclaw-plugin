@@ -5,6 +5,16 @@
   "version": "0.1.0",
   "categories": ["channels"],
   "channels": ["bbchat"],
+  "contracts": {
+    "tools": [
+      "bbchat_react",
+      "bbchat_search_messages",
+      "bbchat_get_thread",
+      "bbchat_read_channel",
+      "bbchat_list_channels",
+      "bbchat_list_users"
+    ]
+  },
   "activation": {
     "onStartup": true
   },
