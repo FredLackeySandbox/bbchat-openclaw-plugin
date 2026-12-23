@@ -22,6 +22,15 @@ const INTERNAL_NOTICE_PREFIXES = [
   "stopped before this turn started.",
   "operation interrupted: retrying empty response",
   "💾 self-improvement review",
+  "⚠️ hermes is shutting down",
+  "⚠ hermes is shutting down",
+  "hermes is shutting down",
+  "♻️ gateway online",
+  "♻ gateway online",
+  "gateway online —",
+  "gateway online -",
+  "gateway restarting",
+  "gateway shutting down",
 ];
 
 const EXACT_STATUS_PHRASES = [
@@ -86,6 +95,9 @@ function mentionsHandle(plainText, body, handle, userId) {
   if (handle) {
     const re = new RegExp(`(?:^|[^A-Za-z0-9_])@${escapeRegExp(handle)}(?:[^A-Za-z0-9_]|$)`, "i");
     if (re.test(plainText)) return true;
+  }
+  if (/(?:^|[^A-Za-z0-9_])@(?:channel|here|everyone)(?:[^A-Za-z0-9_]|$)/i.test(plainText)) {
+    return true;
   }
   if (userId && body) {
     try {
@@ -576,6 +588,15 @@ async function monitorBbchatAccount(ctx) {
       ) {
         return;
       }
+    }
+
+    if (
+      botUserId &&
+      Array.isArray(ch.member_ids) &&
+      ch.member_ids.length > 0 &&
+      !ch.member_ids.map(String).includes(botUserId)
+    ) {
+      return;
     }
 
     const hasMention = mentionsHandle(plainText, msg.body, botHandle, botUserId);
