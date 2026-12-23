@@ -174,6 +174,7 @@ async function monitorBbchatAccount(ctx) {
   const dedupIds = new Set();
   const participatedThreads = new Set();
   const backfilledThreads = new Set();
+  const initializedSessions = new Map();
   const unmentionedReplyTimes = new Map();
   const pendingGroupBatches = new Map();
   const lastRoomActivityAt = new Map();
@@ -229,39 +230,63 @@ async function monitorBbchatAccount(ctx) {
     threadRootId,
     batchCount = 1,
   ) => {
+    const chId = String(ch.id || "");
     const kind = String(ch.kind || "public");
-    const name = String(ch.name || "");
+    const name = String(ch.name || "").replace(/^#/, "").trim();
+    const idPart = chId ? ` id=${chId}` : "";
     const roomLabel =
       kind === "group_direct"
-        ? `group_dm ("${name}")`
+        ? `group_dm${idPart}`
         : kind === "private"
-          ? `private_channel (#${name})`
+          ? `${name ? `private:#${name}` : "private"}${idPart}`
           : kind === "direct"
-            ? "dm"
-            : `channel (#${name})`;
+            ? `dm${idPart}`
+            : `${name ? `#${name}` : kind}${idPart}`;
 
-    const memberLabels = [];
-    for (const uid of (ch.member_ids || []).slice(0, 12)) {
-      const u = await getUser(String(uid));
-      if (!u) continue;
-      if (u.display_name && u.handle) {
-        memberLabels.push(`${u.display_name} (@${u.handle})`);
-      } else if (u.handle) {
-        memberLabels.push(`@${u.handle}`);
+    const memberIds = ch.member_ids || [];
+    let membersStr;
+    if (memberIds.length > 20) {
+      membersStr = `${memberIds.length} members`;
+    } else {
+      const memberLabels = [];
+      for (const uid of memberIds) {
+        const u = await getUser(String(uid));
+        if (!u) continue;
+        if (u.display_name && u.handle) {
+          memberLabels.push(`${u.display_name} (@${u.handle})`);
+        } else if (u.handle) {
+          memberLabels.push(`@${u.handle}`);
+        }
       }
+      membersStr = memberLabels.length > 0 ? [...new Set(memberLabels)].sort().join(", ") : "unknown";
     }
-    const membersStr = memberLabels.length > 0 ? memberLabels.join(", ") : "unknown";
+
     const senderName = author.display_name || author.handle || "Member";
     const senderStr = author.handle ? `${senderName} (@${author.handle})` : senderName;
-    const scopeStr = threadRootId ? `thread (root=${threadRootId})` : "top-level";
     const myTag = botDisplayName && botHandle ? `${botDisplayName} (@${botHandle})` : botHandle ? `@${botHandle}` : "me";
-    const mentionsPart = explicitMentions.length > 0 ? ` | mentions=${explicitMentions.join(", ")}` : "";
-    const batchPart = batchCount > 1 ? ` | batch=${batchCount} messages` : "";
 
-    return (
-      `[bbchat context: you=${myTag} | room=${roomLabel} | members=${membersStr} | ` +
-      `sender=${senderStr} | message_id=${msgId}${mentionsPart}${batchPart} | scope=${scopeStr}]\n`
-    );
+    const sessionKey = threadRootId ? `${chId}:thread:${threadRootId}` : chId;
+    const prevSig = initializedSessions.get(sessionKey);
+    initializedSessions.set(sessionKey, membersStr);
+
+    const lines = [];
+    if (prevSig === undefined) {
+      const threadPart = threadRootId ? ` | thread=${threadRootId}` : "";
+      lines.push(`[bbchat session: you=${myTag} | room=${roomLabel} | members=${membersStr}${threadPart}]`);
+    } else if (prevSig !== membersStr) {
+      lines.push(`[bbchat members: ${membersStr}]`);
+    }
+
+    if (batchCount > 1) {
+      if (explicitMentions.length > 0) {
+        lines.push(`[mentions: ${explicitMentions.join(", ")}]`);
+      }
+      return lines.length > 0 ? `${lines.join("\n")}\n` : "";
+    }
+
+    const mentionsPart = explicitMentions.length > 0 ? ` | mentions=${explicitMentions.join(", ")}` : "";
+    lines.push(`[msg=${msgId}${mentionsPart}]`);
+    return `${lines.join("\n")}\n${senderStr}: `;
   };
 
   const fetchThreadBackfill = async (rootId, currentMsgId) => {
@@ -352,7 +377,7 @@ async function monitorBbchatAccount(ctx) {
         threadRootId,
         items.length,
       );
-      textForAgent = `${header}[Coalesced room activity (${items.length} recent messages):]\n${cleanText}`;
+      textForAgent = `${header}${cleanText}`;
     }
 
     const currentCfg = (runtime.config?.current?.() ?? ctx.cfg);
@@ -826,7 +851,7 @@ export const bbchatPlugin = {
     inboundFormattingHints: () => [
       "You are communicating natively as a first-class teammate inside a BotBrain Chat workspace (Slack-parity chat).",
       "Use clean Markdown/Slack formatting (*bold*, _italic_, `code`, fenced ```code blocks```, > blockquotes, and lists).",
-      "MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads include a `[bbchat context: ...]` header listing you, the room, members, sender, and message_id.",
+      "MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads open with a compact `[bbchat session: you=... | room=... id=... | members=...]` header on Turn 1, then lightweight `[msg=<id>]` + `Sender (@handle): message` lines.",
       "Judge organically whether the message applies to you: reply warmly and concisely (to the sender) when addressed to you OR openly to the whole group/room — no @mention or name is required. Do not ask small-talk follow-up questions to other teammates/agents in the room.",
       "Output ONLY `NO_REPLY` when the message is directed at someone else, is another teammate replying to the user rather than asking you something, is a closing acknowledgment ('thanks', 'sounds good', '👍'), or asks to stop/pause. Never post prose like 'No reply needed' in a shared room.",
       "For lightweight acknowledgments in shared rooms, you may call `bbchat_react(message_id, '👍')` and then output `NO_REPLY`.",

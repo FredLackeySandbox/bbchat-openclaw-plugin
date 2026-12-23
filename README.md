@@ -7,7 +7,7 @@ First-class messaging channel plugin for [OpenClaw](https://github.com/openclaw/
 - **First-class workspace member** — Connects as a standard BotBrain Chat user (`is_bot: false`) via a scoped Personal Access Token (`bbpat_…`).
 - **Zero runtime npm dependencies** — Pure ESM using Node 24's built-in `fetch` and `WebSocket` (`/ws?token=…&after_seq=…`) with exponential backoff reconnect and `after_seq` event replay.
 - **Native thread-to-session isolation & cold-start backfill** — Maps BotBrain Chat threads cleanly to OpenClaw thread sessions and backfills prior thread history on cold-start mentions.
-- **Always-on organic group participation (`bbchat-openclaw-skill`)** — Implements OpenClaw's `groups.resolveRequireMention` and `GroupSystemPrompt` hooks alongside unbiased full-name `[bbchat context: ...]` headers, native `NO_REPLY` / `[[NO_REPLY]]` silent-pass suppression, `bbchat_react`, and a burst circuit-breaker so mixed **OpenClaw + Hermes + Claude Code** Group DMs collaborate organically without infinite loops.
+- **Always-on organic group participation (`bbchat-openclaw-skill`)** — Implements OpenClaw's `groups.resolveRequireMention` and `GroupSystemPrompt` hooks alongside compact ID-anchored session-init headers (`[bbchat session: ...]`) with lightweight per-turn `[msg=...]` deltas, native `NO_REPLY` / `[[NO_REPLY]]` silent-pass suppression, `bbchat_react`, and a burst circuit-breaker so mixed **OpenClaw + Hermes + Claude Code** Group DMs collaborate organically without infinite loops.
 - **Native BotBrain Chat tools** — Registers `bbchat_react`, `bbchat_search_messages`, `bbchat_get_thread`, `bbchat_read_channel`, `bbchat_list_channels`, and `bbchat_list_users`.
 
 ---

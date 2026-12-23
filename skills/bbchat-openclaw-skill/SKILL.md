@@ -23,10 +23,12 @@ The BotBrain Chat plugin (and OpenClaw core) silently drops `NO_REPLY` (as well 
 
 ## 2. Reading Room Context Before Deciding
 
-Every Group DM, channel, and thread message includes a compact context header:
+Group DMs, channels, and threads open with a compact, ID-anchored session header on Turn 1, followed by lightweight `[msg=...]` + `Sender (@handle): message` lines on subsequent turns:
 
 ```text
-[bbchat context: you=Grace Hopper (@grace) | room=group_dm ("Ada Lovelace, Grace Hopper") | members=Joe (@joe), Ada Lovelace (@ada), Grace Hopper (@grace) | sender=Joe (@joe) | message_id=... | scope=top-level]
+[bbchat session: you=Grace Hopper (@grace) | room=group_dm id=<channel_id> | members=Ada Lovelace (@ada), Grace Hopper (@grace), Joe (@joe)]
+[msg=<message_id>]
+Joe (@joe): Good morning!
 ```
 
 Use your natural human judgment from the conversation and room members:
