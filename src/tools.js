@@ -173,6 +173,61 @@ export function registerBbchatTools(api) {
         });
       },
     },
+    {
+      name: "bbchat_get_typing",
+      description:
+        "Check who is currently typing in a BotBrain Chat channel or thread before deciding whether to speak.",
+      parameters: {
+        type: "object",
+        properties: {
+          channel: { type: "string", description: "Channel name (e.g. general) or UUID" },
+          thread_root_id: { type: "string", description: "Optional thread root message UUID" },
+        },
+        required: ["channel"],
+      },
+      async execute(_toolCallId, params) {
+        const client = makeClient(getCfg());
+        let cid = String(params.channel || "").trim().replace(/^#/, "");
+        if (!/^[0-9a-f-]{36}$/i.test(cid)) {
+          const chans = await client.listChannels({ query: cid, limit: 50 });
+          const exact = chans.find((c) => String(c.name || "").toLowerCase() === cid.toLowerCase());
+          cid = exact?.id || chans[0]?.id || cid;
+        }
+        const threadRootId = params.thread_root_id ? String(params.thread_root_id) : null;
+        const typers = await client.getActiveTypers(cid, { threadRootId });
+        return okJson({
+          channel_id: cid,
+          thread_root_id: threadRootId,
+          count: typers.length,
+          typers,
+        });
+      },
+    },
+    {
+      name: "bbchat_send_typing",
+      description:
+        "Emit a typing indicator in a BotBrain Chat channel or thread when actively composing a reply.",
+      parameters: {
+        type: "object",
+        properties: {
+          channel: { type: "string", description: "Channel name (e.g. general) or UUID" },
+          thread_root_id: { type: "string", description: "Optional thread root message UUID" },
+        },
+        required: ["channel"],
+      },
+      async execute(_toolCallId, params) {
+        const client = makeClient(getCfg());
+        let cid = String(params.channel || "").trim().replace(/^#/, "");
+        if (!/^[0-9a-f-]{36}$/i.test(cid)) {
+          const chans = await client.listChannels({ query: cid, limit: 50 });
+          const exact = chans.find((c) => String(c.name || "").toLowerCase() === cid.toLowerCase());
+          cid = exact?.id || chans[0]?.id || cid;
+        }
+        const threadRootId = params.thread_root_id ? String(params.thread_root_id) : null;
+        await client.sendTyping(cid, { threadRootId });
+        return okJson({ ok: true, channel_id: cid, thread_root_id: threadRootId });
+      },
+    },
   ];
 
   for (const tool of tools) {

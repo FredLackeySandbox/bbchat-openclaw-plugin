@@ -124,6 +124,29 @@ export class BbchatClient {
     });
   }
 
+  async getActiveTypers(channelId, { threadRootId = null } = {}) {
+    const qs = threadRootId ? `?thread_root_id=${encodeURIComponent(threadRootId)}` : "";
+    const data = await this.request(
+      "GET",
+      `/v1/channels/${encodeURIComponent(channelId)}/typing${qs}`,
+    );
+    return Array.isArray(data?.typers) ? data.typers : [];
+  }
+
+  async sendTyping(channelId, { threadRootId = null } = {}) {
+    return this.request("POST", `/v1/channels/${encodeURIComponent(channelId)}/typing`, {
+      thread_root_id: threadRootId || null,
+    });
+  }
+
+  async bbchat_get_typing(channelId, threadRootId = null) {
+    return this.getActiveTypers(channelId, { threadRootId });
+  }
+
+  async bbchat_send_typing(channelId, threadRootId = null) {
+    return this.sendTyping(channelId, { threadRootId });
+  }
+
   buildWsUrl(afterSeq = null) {
     const wsBase = this.baseUrl.replace(/^http/i, "ws");
     const params = new URLSearchParams({ token: this.token });
@@ -132,4 +155,12 @@ export class BbchatClient {
     }
     return `${wsBase}/ws?${params.toString()}`;
   }
+}
+
+export async function bbchat_get_typing(client, channelId, threadRootId = null) {
+  return client.getActiveTypers(channelId, { threadRootId });
+}
+
+export async function bbchat_send_typing(client, channelId, threadRootId = null) {
+  return client.sendTyping(channelId, { threadRootId });
 }

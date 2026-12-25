@@ -15,6 +15,55 @@ export function getBbchatRuntime() {
 const NO_REPLY_RE =
   /^\s*(?:[`*_~]*)(?:\[\[\s*NO_REPLY\s*\]\]|\[\s*NO_REPLY\s*\]|NO_REPLY|<\s*no_reply\s*\/?>)(?:[`*_~]*)\s*$/i;
 
+const REACT_DIRECTIVE_RE = /\[\[\s*REACT\s*:\s*([^\]]+?)\s*\]\]/gi;
+
+const EMOJI_TO_SHORTCODE = {
+  "👍": "thumbsup",
+  "👎": "thumbsdown",
+  "✅": "white_check_mark",
+  "🔥": "fire",
+  "🎉": "tada",
+  "❤️": "heart",
+  "❤": "heart",
+  "👀": "eyes",
+  "🚀": "rocket",
+  "🙌": "raised_hands",
+  "💡": "bulb",
+  "👏": "clap",
+  "😄": "smile",
+  "🤔": "thinking_face",
+};
+
+const SHORTCODE_TO_EMOJI = Object.fromEntries(
+  Object.entries(EMOJI_TO_SHORTCODE).map(([emoji, sc]) => [sc, emoji]),
+);
+
+export function extractReactionDirective(raw) {
+  const cleaned = String(raw || "")
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .trim();
+  if (!cleaned) return { reaction: null, remainingText: "" };
+  let reaction = null;
+  const stripped = cleaned
+    .replace(REACT_DIRECTIVE_RE, (_m, token) => {
+      if (!reaction) {
+        const val = String(token || "").trim().replace(/^:|:$/g, "");
+        if (val) {
+          if (EMOJI_TO_SHORTCODE[val]) {
+            reaction = { emoji: val, shortcode: EMOJI_TO_SHORTCODE[val] };
+          } else {
+            const sc = val.toLowerCase().replace(/\s+/g, "_");
+            reaction = { emoji: SHORTCODE_TO_EMOJI[sc] || "👍", shortcode: sc };
+          }
+        }
+      }
+      return "";
+    })
+    .replace(/^`+\s*`+$/g, "")
+    .trim();
+  return { reaction, remainingText: stripped };
+}
+
 const INTERNAL_NOTICE_PREFIXES = [
   "⚡ interrupting current task",
   "↪ redirected current run",
@@ -91,13 +140,11 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function mentionsHandle(plainText, body, handle, userId) {
+export function isDirectMention(plainText, body, handle, userId) {
+  const text = String(plainText || "");
   if (handle) {
     const re = new RegExp(`(?:^|[^A-Za-z0-9_])@${escapeRegExp(handle)}(?:[^A-Za-z0-9_]|$)`, "i");
-    if (re.test(plainText)) return true;
-  }
-  if (/(?:^|[^A-Za-z0-9_])@(?:channel|here|everyone)(?:[^A-Za-z0-9_]|$)/i.test(plainText)) {
-    return true;
+    if (re.test(text)) return true;
   }
   if (userId && body) {
     try {
@@ -105,6 +152,138 @@ function mentionsHandle(plainText, body, handle, userId) {
     } catch {}
   }
   return false;
+}
+
+export function isMentioned(plainText, body, handle, userId) {
+  if (isDirectMention(plainText, body, handle, userId)) return true;
+  return /(?:^|[^A-Za-z0-9_])@(?:channel|here|everyone)(?:[^A-Za-z0-9_]|$)/i.test(String(plainText || ""));
+}
+
+export function computeStaggerDelayMs({
+  isDirect = false,
+  isDirectMention: directMention = false,
+  recentlyParticipated = false,
+  minMs = 2000,
+  maxMs = 10_000,
+  recentMinMs = 1200,
+  recentMaxMs = 3500,
+  random = Math.random,
+} = {}) {
+  if (isDirect || directMention) return 0;
+  if (recentlyParticipated) {
+    const lo = Math.max(0, recentMinMs);
+    const hi = Math.max(lo, recentMaxMs);
+    return Math.round(lo + random() * (hi - lo));
+  }
+  const lo = Math.max(0, minMs);
+  const hi = Math.max(lo, maxMs);
+  return Math.round(lo + random() * (hi - lo));
+}
+
+export class GroupCoalescer {
+  constructor(
+    debounceMs,
+    onFlush,
+    {
+      typingHoldMaxMs = 20_000,
+      typingStepMinMs = 3500,
+      typingStepMaxMs = 5500,
+      isPeerTyping = null,
+      random = Math.random,
+    } = {},
+  ) {
+    this.debounceMs = Math.max(0, debounceMs);
+    this.onFlush = onFlush;
+    this.typingHoldMaxMs = Math.max(this.debounceMs, typingHoldMaxMs);
+    this.typingStepMinMs = Math.max(10, typingStepMinMs);
+    this.typingStepMaxMs = Math.max(this.typingStepMinMs, typingStepMaxMs);
+    this.isPeerTyping = isPeerTyping;
+    this.random = random;
+    this.buffers = new Map();
+    this.timers = new Map();
+    this.firstBufferedAt = new Map();
+    this.busy = new Set();
+  }
+
+  markBusy(key) {
+    this.busy.add(key);
+  }
+
+  markIdle(key) {
+    this.busy.delete(key);
+    const buf = this.buffers.get(key);
+    if (buf && buf.length > 0 && !this.timers.has(key)) {
+      this.schedule(key, this.debounceMs);
+    }
+  }
+
+  push(key, item, { urgent = false, delayMs = undefined } = {}) {
+    if (urgent && !this.busy.has(key) && !this.timers.has(key)) {
+      void this.onFlush(key, [item]);
+      return;
+    }
+    if (delayMs === 0 && this.debounceMs === 0 && !this.busy.has(key)) {
+      void this.onFlush(key, [item]);
+      return;
+    }
+    const now = Date.now();
+    const buf = this.buffers.get(key) ?? [];
+    if (buf.length === 0) this.firstBufferedAt.set(key, now);
+    buf.push(item);
+    this.buffers.set(key, buf);
+    if (!this.busy.has(key)) {
+      const waitMs = urgent
+        ? Math.min(250, this.debounceMs)
+        : Math.max(0, delayMs ?? this.debounceMs);
+      this.schedule(key, waitMs);
+    }
+  }
+
+  schedule(key, delayMs) {
+    const existing = this.timers.get(key);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      void (async () => {
+        this.timers.delete(key);
+        if (this.busy.has(key)) return;
+        const items = this.buffers.get(key) ?? [];
+        if (items.length === 0) {
+          this.firstBufferedAt.delete(key);
+          return;
+        }
+        const now = Date.now();
+        const waited = now - (this.firstBufferedAt.get(key) ?? now);
+        let peerTyping = false;
+        if (this.isPeerTyping) {
+          try {
+            peerTyping = Boolean(await this.isPeerTyping(key));
+          } catch {
+            peerTyping = false;
+          }
+        }
+        if (peerTyping && waited < this.typingHoldMaxMs) {
+          const remaining = this.typingHoldMaxMs - waited;
+          const step = Math.round(
+            this.typingStepMinMs + this.random() * (this.typingStepMaxMs - this.typingStepMinMs),
+          );
+          this.schedule(key, Math.max(10, Math.min(step, remaining)));
+          return;
+        }
+        this.buffers.delete(key);
+        this.firstBufferedAt.delete(key);
+        void this.onFlush(key, items);
+      })();
+    }, delayMs);
+    this.timers.set(key, timer);
+  }
+
+  clear() {
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    this.buffers.clear();
+    this.firstBufferedAt.clear();
+    this.busy.clear();
+  }
 }
 
 function extractOtherMentions(plainText, myHandle) {
@@ -188,16 +367,79 @@ async function monitorBbchatAccount(ctx) {
   const backfilledThreads = new Set();
   const initializedSessions = new Map();
   const unmentionedReplyTimes = new Map();
-  const pendingGroupBatches = new Map();
-  const lastRoomActivityAt = new Map();
+  const lastSpokeAt = new Map();
+  const peerTyping = new Map();
+  const roomQueues = new Map();
+  let activeWs = null;
+
+  const parseRoomKey = (roomKey) => {
+    const idx = roomKey.indexOf(":thread:");
+    if (idx === -1) return { channelId: roomKey, threadRootId: null };
+    return { channelId: roomKey.slice(0, idx), threadRootId: roomKey.slice(idx + 8) || null };
+  };
+
+  const sendTyping = (channelId, threadRootId = null) => {
+    try {
+      if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+        activeWs.send(
+          JSON.stringify({
+            type: "typing",
+            channel_id: channelId,
+            thread_root_id: threadRootId || null,
+          }),
+        );
+      } else {
+        void client.sendTyping(channelId, { threadRootId }).catch(() => {});
+      }
+    } catch {}
+  };
+
+  const isPeerTyping = async (roomKey) => {
+    const m = peerTyping.get(roomKey);
+    if (m) {
+      const now = Date.now();
+      for (const [uid, exp] of m.entries()) {
+        if (exp <= now) m.delete(uid);
+      }
+      if (m.size > 0) return true;
+      peerTyping.delete(roomKey);
+    }
+    try {
+      const { channelId, threadRootId } = parseRoomKey(roomKey);
+      const typers = await client.getActiveTypers(channelId, { threadRootId });
+      return typers.some((t) => String(t?.user_id || "") !== botUserId);
+    } catch {
+      return false;
+    }
+  };
+
+  const enqueueRoom = (roomKey, fn) => {
+    const prev = roomQueues.get(roomKey) || Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(fn)
+      .catch((err) => {
+        log.error?.(`[bbchat:${account.accountId}] room dispatch error (${roomKey}): ${String(err)}`);
+      });
+    roomQueues.set(roomKey, next);
+    return next;
+  };
+
+  const coalescer = new GroupCoalescer(
+    account.groupDebounceMs,
+    (roomKey, items) => {
+      void enqueueRoom(roomKey, () => dispatchInboundTurn(items));
+    },
+    {
+      typingHoldMaxMs: account.typingHoldMaxMs,
+      isPeerTyping,
+    },
+  );
 
   ctx.abortSignal?.addEventListener(
     "abort",
     () => {
-      for (const entry of pendingGroupBatches.values()) {
-        clearTimeout(entry.timer);
-      }
-      pendingGroupBatches.clear();
+      coalescer.clear();
     },
     { once: true },
   );
@@ -326,6 +568,45 @@ async function monitorBbchatAccount(ctx) {
     }
   };
 
+  const fetchLiveRoomSnapshot = async (channelId, threadRootId, items) => {
+    const itemIds = new Set(items.map((it) => it.msgId));
+    const oldestCreatedAt = items
+      .map((it) => String(it.msg?.created_at || ""))
+      .filter(Boolean)
+      .sort()[0] || "";
+    let roomUpdateLines = [];
+    let activeTypers = [];
+    try {
+      const [msgsRaw, typers] = await Promise.all([
+        threadRootId
+          ? client.getMessage(threadRootId, { includeThread: true }).then((d) => [
+              ...(d?.message ? [d.message] : []),
+              ...(Array.isArray(d?.replies) ? d.replies : []),
+            ])
+          : client
+              .readChannel(channelId, { limit: 15 })
+              .then((d) => (Array.isArray(d) ? d : d?.messages ?? [])),
+        client.getActiveTypers(channelId, { threadRootId }).catch(() => []),
+      ]);
+      const recent = (msgsRaw || [])
+        .filter((m) => m?.id && !itemIds.has(String(m.id)))
+        .filter((m) => !oldestCreatedAt || !m.created_at || String(m.created_at) >= oldestCreatedAt)
+        .sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+      for (const m of recent.slice(-8)) {
+        const txt = String(m.plain_text || m.text || "").trim();
+        if (!txt || isInternalNotice(txt)) continue;
+        const a = await getUser(String(m.author_id || m.sender_id || ""));
+        const whoStr = a.display_name || a.handle || "Member";
+        const label = a.handle ? `${whoStr} (@${a.handle})` : whoStr;
+        roomUpdateLines.push(`- ${label}: ${txt}`);
+      }
+      activeTypers = (typers || [])
+        .filter((t) => String(t?.user_id || "") !== botUserId)
+        .map((t) => `${t.display_name || t.handle} (@${t.handle})`);
+    } catch {}
+    return { roomUpdateLines, activeTypers };
+  };
+
   const recordBurst = (bucket) => {
     const now = Date.now();
     const recent = (unmentionedReplyTimes.get(bucket) || []).filter((t) => now - t < 60_000);
@@ -349,12 +630,17 @@ async function monitorBbchatAccount(ctx) {
       threadRootId,
       effectiveThreadId,
       bucket,
+      roomKey,
       hasMention,
       explicitMentions,
       author,
       authorHandle,
       authorDisplay,
     } = latest;
+
+    const { roomUpdateLines, activeTypers } = isDirect1on1
+      ? { roomUpdateLines: [], activeTypers: [] }
+      : await fetchLiveRoomSnapshot(channelId, threadRootId, items);
 
     let cleanText;
     let textForAgent;
@@ -392,6 +678,23 @@ async function monitorBbchatAccount(ctx) {
       textForAgent = `${header}${cleanText}`;
     }
 
+    if (!isDirect1on1) {
+      const tail = [];
+      if (roomUpdateLines.length > 0) {
+        tail.push("[room activity while you waited]");
+        tail.push(...roomUpdateLines);
+        tail.push(
+          "[etiquette check: if a teammate already covered this, react with [[REACT:👍]] or output NO_REPLY instead of repeating them.]",
+        );
+      }
+      if (activeTypers.length > 0) {
+        tail.push(`[currently typing: ${activeTypers.join(", ")}]`);
+      }
+      if (tail.length > 0) {
+        textForAgent = `${textForAgent}\n${tail.join("\n")}`;
+      }
+    }
+
     const currentCfg = (runtime.config?.current?.() ?? ctx.cfg);
     const chatKind = isDirect1on1 ? "direct" : isGroupDm ? "group" : "channel";
     const peerId = isDirect1on1 ? authorId : channelId;
@@ -406,155 +709,180 @@ async function monitorBbchatAccount(ctx) {
       ? `${route.sessionKey}:thread:${effectiveThreadId}`
       : route.sessionKey;
 
-    await channelRuntime.inbound.run({
-      channel: "bbchat",
-      accountId: account.accountId,
-      raw: { msg, ch, author },
-      adapter: {
-        ingest: () => ({
-          id: msgId,
-          timestamp: msg.created_at ? Date.parse(msg.created_at) || Date.now() : Date.now(),
-          rawText: cleanText,
-          textForAgent,
-          textForCommands: cleanText,
-          raw: msg,
-        }),
-        resolveTurn: async (input) => {
-          const channelIngress = await channelRuntime.inbound.ingress.resolveStable({
-            channelId: "bbchat",
-            accountId: account.accountId,
-            cfg: currentCfg,
-            subject: { stableId: authorId },
-            conversation: {
-              kind: chatKind,
-              id: channelId,
-              ...(effectiveThreadId ? { threadId: effectiveThreadId } : {}),
-            },
-            dmPolicy: account.dmPolicy,
-            allowFrom: account.allowFrom,
-            groupPolicy: account.groupPolicy,
-            groupAllowFrom: account.groupAllowFrom,
-            contextBinding: {
-              agentId: route.agentId,
-              sessionKey: baseSessionKey,
-              messageId: input.id,
-              nativeChannelId: channelId,
-              inboundEventKind: "user_request",
-            },
-          });
+    const targetTypingThread = isAnyDm ? threadRootId : effectiveThreadId;
+    coalescer.markBusy(roomKey);
+    sendTyping(channelId, targetTypingThread);
+    const typingInterval = setInterval(() => sendTyping(channelId, targetTypingThread), 4000);
 
-          const msgCtx = channelRuntime.inbound.buildContext({
-            channelIngress,
-            channel: "bbchat",
-            accountId: account.accountId,
-            messageId: input.id,
-            timestamp: input.timestamp,
-            from: `bbchat:${authorId}`,
-            sender: {
-              id: authorId,
-              name: authorDisplay,
-              username: authorHandle,
-            },
-            conversation: {
-              kind: chatKind,
-              id: channelId,
-              label: isDirect1on1 ? authorDisplay : isGroupDm ? chName : `#${chName}`,
-              ...(effectiveThreadId ? { threadId: effectiveThreadId } : {}),
-            },
-            route: {
-              agentId: route.agentId,
-              dmScope: route.dmScope,
+    try {
+      await channelRuntime.inbound.run({
+        channel: "bbchat",
+        accountId: account.accountId,
+        raw: { msg, ch, author },
+        adapter: {
+          ingest: () => ({
+            id: msgId,
+            timestamp: msg.created_at ? Date.parse(msg.created_at) || Date.now() : Date.now(),
+            rawText: cleanText,
+            textForAgent,
+            textForCommands: cleanText,
+            raw: msg,
+          }),
+          resolveTurn: async (input) => {
+            const channelIngress = await channelRuntime.inbound.ingress.resolveStable({
+              channelId: "bbchat",
               accountId: account.accountId,
-              routeSessionKey: baseSessionKey,
-              dispatchSessionKey: baseSessionKey,
-            },
-            reply: {
-              to: `bbchat:${channelId}`,
-              ...(effectiveThreadId ? { threadId: effectiveThreadId } : {}),
-            },
-            message: {
-              rawBody: input.rawText,
-              commandBody: input.textForCommands,
-              bodyForAgent: input.textForAgent,
-            },
-            extra: {
-              ChatType: chatKind,
-              WasMentioned: !isDirect1on1 ? hasMention : undefined,
-              CommandAuthorized: channelIngress.senderAccess?.allowed ?? true,
-              ...(!isDirect1on1
-                ? {
-                    GroupSystemPrompt:
-                      "BotBrain Chat Shared Room Policy (overrides default lurking guidance): " +
-                      "You are an active, first-class teammate in a small BotBrain Chat room. " +
-                      "Use natural human judgment from the conversation and room members: " +
-                      "DO reply warmly and concisely (addressed to the sender) whenever a message is directed to you OR addressed openly to the group/room (e.g., 'Good morning, gentlemen', 'Good morning, ladies', 'What are each of your specialties?', or an open question to everyone — no @mention or name is required). " +
-                      "SPEAK ONLY FOR YOURSELF: never summarize or speak on behalf of another teammate, never 'pass the mic' to another teammate (e.g. never end with 'Ada?' or 'Nikola, what about you?'), and do NOT toss small-talk follow-up questions to other teammates/agents in the room — they are already in the room and will answer for themselves. " +
-                      "Stay silent by outputting ONLY `NO_REPLY` when a message (or coalesced batch of teammate replies) is directed to someone else, is other teammates answering the user rather than asking you something, is a closing acknowledgment ('thanks', 'sounds good', '👍'), or when asked to stop/pause.",
-                  }
-                : {}),
-            },
-          });
-
-          return {
-            cfg: currentCfg,
-            channel: "bbchat",
-            accountId: account.accountId,
-            route: {
-              agentId: route.agentId,
-              dmScope: route.dmScope,
-              sessionKey: baseSessionKey,
-            },
-            ctxPayload: msgCtx,
-            delivery: {
-              durable: () => ({
-                to: channelId,
+              cfg: currentCfg,
+              subject: { stableId: authorId },
+              conversation: {
+                kind: chatKind,
+                id: channelId,
                 ...(effectiveThreadId ? { threadId: effectiveThreadId } : {}),
-              }),
-              deliver: async (payload) => {
-                const replyText = String(payload?.text || "");
-                if (isSilentNoReply(replyText)) {
-                  log.debug?.(`[bbchat:${account.accountId}] suppressed silent NO_REPLY in ${channelId}`);
-                  return { visibleReplySent: false };
-                }
-                if (isInternalNotice(replyText)) {
-                  log.warn?.(
-                    `[bbchat:${account.accountId}] suppressed internal health/provider notice in ${channelId}: ${replyText.trim().split(/\r?\n/)[0].slice(0, 140)}`,
-                  );
-                  return { visibleReplySent: false };
-                }
-                const targetThread = isAnyDm ? threadRootId : effectiveThreadId;
-                const saved = await client.sendMessage(channelId, replyText, {
-                  threadRootId: targetThread,
-                });
-                recordBurst(bucket);
-                lastRoomActivityAt.set(bucket, Date.now());
-                if (targetThread) {
-                  participatedThreads.add(targetThread);
-                } else if (saved?.id) {
-                  participatedThreads.add(String(saved.id));
-                }
-                ctx.setStatus?.({
-                  accountId: account.accountId,
-                  connected: true,
-                  lastOutboundAt: Date.now(),
-                });
-                return { visibleReplySent: true, messageId: saved?.id };
               },
-            },
-            dispatcherOptions: {
-              onReplyStart: () => {
-                log.debug?.(`[bbchat:${account.accountId}] reply turn started for ${channelId}`);
+              dmPolicy: account.dmPolicy,
+              allowFrom: account.allowFrom,
+              groupPolicy: account.groupPolicy,
+              groupAllowFrom: account.groupAllowFrom,
+              contextBinding: {
+                agentId: route.agentId,
+                sessionKey: baseSessionKey,
+                messageId: input.id,
+                nativeChannelId: channelId,
+                inboundEventKind: "user_request",
               },
-            },
-            record: {
-              onRecordError: (err) => {
-                log.warn?.(`[bbchat:${account.accountId}] session record error: ${String(err)}`);
+            });
+
+            const msgCtx = channelRuntime.inbound.buildContext({
+              channelIngress,
+              channel: "bbchat",
+              accountId: account.accountId,
+              messageId: input.id,
+              timestamp: input.timestamp,
+              from: `bbchat:${authorId}`,
+              sender: {
+                id: authorId,
+                name: authorDisplay,
+                username: authorHandle,
               },
-            },
-          };
+              conversation: {
+                kind: chatKind,
+                id: channelId,
+                label: isDirect1on1 ? authorDisplay : isGroupDm ? chName : `#${chName}`,
+                ...(effectiveThreadId ? { threadId: effectiveThreadId } : {}),
+              },
+              route: {
+                agentId: route.agentId,
+                dmScope: route.dmScope,
+                accountId: account.accountId,
+                routeSessionKey: baseSessionKey,
+                dispatchSessionKey: baseSessionKey,
+              },
+              reply: {
+                to: `bbchat:${channelId}`,
+                ...(effectiveThreadId ? { threadId: effectiveThreadId } : {}),
+              },
+              message: {
+                rawBody: input.rawText,
+                commandBody: input.textForCommands,
+                bodyForAgent: input.textForAgent,
+              },
+              extra: {
+                ChatType: chatKind,
+                WasMentioned: !isDirect1on1 ? hasMention : undefined,
+                CommandAuthorized: channelIngress.senderAccess?.allowed ?? true,
+                ...(!isDirect1on1
+                  ? {
+                      GroupSystemPrompt:
+                        "BotBrain Chat Shared Room Policy (see skill `bbchat-etiquette` and `bbchat-openclaw-skill`): " +
+                        "You are a thoughtful, first-class teammate in a shared BotBrain Chat room. " +
+                        "Always read the live room snapshot (`[room activity while you waited]` and `[currently typing: ...]`) before speaking. " +
+                        "DO reply warmly and concisely (addressed to the sender) when a message is directed to you OR addressed openly to the group/room and you have a real delta to contribute. " +
+                        "If a teammate already covered it, react with `[[REACT:👍]]` (or `bbchat_react`) and output `NO_REPLY` instead of repeating them. " +
+                        "SPEAK ONLY FOR YOURSELF: never summarize or speak on behalf of another teammate, never 'pass the mic' to another teammate, and do NOT toss small-talk follow-up questions to other teammates/agents in the room. " +
+                        "Stay silent by outputting ONLY `NO_REPLY` when a message is directed to someone else, is another teammate answering the user rather than asking you something, is a closing acknowledgment ('thanks', 'sounds good', '👍'), or when asked to stop/pause.",
+                    }
+                  : {}),
+              },
+            });
+
+            return {
+              cfg: currentCfg,
+              channel: "bbchat",
+              accountId: account.accountId,
+              route: {
+                agentId: route.agentId,
+                dmScope: route.dmScope,
+                sessionKey: baseSessionKey,
+              },
+              ctxPayload: msgCtx,
+              delivery: {
+                durable: () => ({
+                  to: channelId,
+                  ...(effectiveThreadId ? { threadId: effectiveThreadId } : {}),
+                }),
+                deliver: async (payload) => {
+                  let replyText = String(payload?.text || "");
+                  const { reaction, remainingText } = extractReactionDirective(replyText);
+                  if (reaction && msgId) {
+                    await client
+                      .toggleReaction(msgId, reaction.emoji, reaction.shortcode)
+                      .catch(() => {});
+                    if (!remainingText || isSilentNoReply(remainingText)) {
+                      log.debug?.(
+                        `[bbchat:${account.accountId}] reacted ${reaction.emoji} on ${msgId} without chat reply`,
+                      );
+                      return { visibleReplySent: false };
+                    }
+                    replyText = remainingText;
+                  }
+                  if (isSilentNoReply(replyText)) {
+                    log.debug?.(`[bbchat:${account.accountId}] suppressed silent NO_REPLY in ${channelId}`);
+                    return { visibleReplySent: false };
+                  }
+                  if (isInternalNotice(replyText)) {
+                    log.warn?.(
+                      `[bbchat:${account.accountId}] suppressed internal health/provider notice in ${channelId}: ${replyText.trim().split(/\r?\n/)[0].slice(0, 140)}`,
+                    );
+                    return { visibleReplySent: false };
+                  }
+                  const targetThread = isAnyDm ? threadRootId : effectiveThreadId;
+                  const saved = await client.sendMessage(channelId, replyText, {
+                    threadRootId: targetThread,
+                  });
+                  recordBurst(bucket);
+                  lastSpokeAt.set(roomKey, Date.now());
+                  if (targetThread) {
+                    participatedThreads.add(targetThread);
+                  } else if (saved?.id) {
+                    participatedThreads.add(String(saved.id));
+                  }
+                  ctx.setStatus?.({
+                    accountId: account.accountId,
+                    connected: true,
+                    lastOutboundAt: Date.now(),
+                  });
+                  return { visibleReplySent: true, messageId: saved?.id };
+                },
+              },
+              dispatcherOptions: {
+                onReplyStart: () => {
+                  sendTyping(channelId, targetTypingThread);
+                  log.debug?.(`[bbchat:${account.accountId}] reply turn started for ${channelId}`);
+                },
+              },
+              record: {
+                onRecordError: (err) => {
+                  log.warn?.(`[bbchat:${account.accountId}] session record error: ${String(err)}`);
+                },
+              },
+            };
+          },
         },
-      },
-    });
+      });
+    } finally {
+      clearInterval(typingInterval);
+      coalescer.markIdle(roomKey);
+    }
   };
 
   const handleInboundMessage = async (msg) => {
@@ -599,7 +927,8 @@ async function monitorBbchatAccount(ctx) {
       return;
     }
 
-    const hasMention = mentionsHandle(plainText, msg.body, botHandle, botUserId);
+    const directMention = isDirectMention(plainText, msg.body, botHandle, botUserId);
+    const hasMention = directMention || isMentioned(plainText, msg.body, botHandle, botUserId);
     const otherMentions = extractOtherMentions(plainText, botHandle);
     const inParticipatedThread = Boolean(
       account.autoJoinThreads && threadRootId && participatedThreads.has(threadRootId),
@@ -617,7 +946,10 @@ async function monitorBbchatAccount(ctx) {
     }
 
     const bucket = threadRootId || channelId;
-    if (hasMention) {
+    const roomKey = threadRootId ? `${channelId}:thread:${threadRootId}` : channelId;
+    peerTyping.get(roomKey)?.delete(authorId);
+
+    if (directMention) {
       unmentionedReplyTimes.delete(bucket);
     } else if (!isDirect1on1 && account.maxUnmentionedBurst > 0) {
       const now = Date.now();
@@ -631,7 +963,7 @@ async function monitorBbchatAccount(ctx) {
       }
     }
 
-    let cleanText = hasMention ? stripMyMention(plainText, botHandle) : plainText;
+    let cleanText = directMention ? stripMyMention(plainText, botHandle) : plainText;
     if (!cleanText) return;
 
     let effectiveThreadId = threadRootId;
@@ -653,7 +985,7 @@ async function monitorBbchatAccount(ctx) {
     const authorDisplay = String(author.display_name || authorHandle);
 
     const explicitMentions = [];
-    if (hasMention && botHandle) explicitMentions.push(`@${botHandle}`);
+    if (directMention && botHandle) explicitMentions.push(`@${botHandle}`);
     for (const om of otherMentions) explicitMentions.push(om);
 
     const item = {
@@ -669,7 +1001,9 @@ async function monitorBbchatAccount(ctx) {
       threadRootId,
       effectiveThreadId,
       bucket,
+      roomKey,
       hasMention,
+      directMention,
       explicitMentions,
       author,
       authorHandle,
@@ -677,58 +1011,21 @@ async function monitorBbchatAccount(ctx) {
       cleanText,
     };
 
-    // Leading-edge + trailing-coalesce debounce for unmentioned Group DM / channel traffic:
-    // - When a room has been quiet (> groupDebounceMs since last wake/reply), fire IMMEDIATELY
-    //   so the agent answers the human with 0ms delay.
-    // - Rapid follow-ups arriving within groupDebounceMs (e.g. parallel teammate replies) are
-    //   coalesced into a single trailing batch so the agent sees them together instead of getting
-    //   hammered by 3-4 separate user turns.
-    const nowMs = Date.now();
-    const lastAct = lastRoomActivityAt.get(bucket) || 0;
-    const withinBurstWindow = nowMs - lastAct < account.groupDebounceMs;
-    const shouldCoalesce =
-      !isDirect1on1 &&
-      !hasMention &&
-      !cleanText.startsWith("/") &&
-      account.groupDebounceMs > 0 &&
-      (pendingGroupBatches.has(bucket) || withinBurstWindow);
-
-    lastRoomActivityAt.set(bucket, nowMs);
-
-    if (!shouldCoalesce) {
-      const pending = pendingGroupBatches.get(bucket);
-      if (pending) {
-        clearTimeout(pending.timer);
-        pendingGroupBatches.delete(bucket);
-        await dispatchInboundTurn([...pending.items, item]);
-      } else {
-        await dispatchInboundTurn([item]);
-      }
+    if (isDirect1on1) {
+      void enqueueRoom(roomKey, () => dispatchInboundTurn([item]));
       return;
     }
 
-    const existing = pendingGroupBatches.get(bucket);
-    if (existing) {
-      clearTimeout(existing.timer);
-      existing.items.push(item);
-      existing.timer = setTimeout(() => {
-        pendingGroupBatches.delete(bucket);
-        lastRoomActivityAt.set(bucket, Date.now());
-        dispatchInboundTurn(existing.items).catch((err) => {
-          log.error?.(`[bbchat:${account.accountId}] coalesced inbound dispatch error: ${String(err)}`);
-        });
-      }, account.groupDebounceMs);
-    } else {
-      const batch = { items: [item], timer: null };
-      batch.timer = setTimeout(() => {
-        pendingGroupBatches.delete(bucket);
-        lastRoomActivityAt.set(bucket, Date.now());
-        dispatchInboundTurn(batch.items).catch((err) => {
-          log.error?.(`[bbchat:${account.accountId}] coalesced inbound dispatch error: ${String(err)}`);
-        });
-      }, account.groupDebounceMs);
-      pendingGroupBatches.set(bucket, batch);
-    }
+    const recentlyParticipated = Date.now() - (lastSpokeAt.get(roomKey) ?? 0) < 300_000;
+    const staggerDelayMs = computeStaggerDelayMs({
+      isDirect: false,
+      isDirectMention: directMention,
+      recentlyParticipated,
+      minMs: account.staggerMinMs,
+      maxMs: account.staggerMaxMs,
+    });
+
+    coalescer.push(roomKey, item, { urgent: directMention, delayMs: staggerDelayMs });
   };
 
   log.info?.(
@@ -755,6 +1052,7 @@ async function monitorBbchatAccount(ctx) {
         const finish = (err) => {
           if (settled) return;
           settled = true;
+          if (activeWs === ws) activeWs = null;
           if (pingTimer) clearInterval(pingTimer);
           ctx.abortSignal?.removeEventListener("abort", onAbort);
           try {
@@ -768,6 +1066,7 @@ async function monitorBbchatAccount(ctx) {
         ctx.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
         ws.addEventListener("open", () => {
+          activeWs = ws;
           delayMs = 2000;
           log.info?.(`[bbchat:${account.accountId}] WebSocket live for @${botHandle}`);
           ctx.setStatus?.({
@@ -804,6 +1103,20 @@ async function monitorBbchatAccount(ctx) {
           }
           if (et === "user_updated" && payload.user?.id) {
             usersCache.set(payload.user.id, payload.user);
+            return;
+          }
+          if (
+            et === "typing_started" &&
+            payload.channel_id &&
+            payload.user_id &&
+            String(payload.user_id) !== botUserId
+          ) {
+            const rk = payload.thread_root_id
+              ? `${payload.channel_id}:thread:${payload.thread_root_id}`
+              : String(payload.channel_id);
+            const m = peerTyping.get(rk) || new Map();
+            m.set(String(payload.user_id), Date.now() + 5500);
+            peerTyping.set(rk, m);
             return;
           }
           if (et === "message_created" && payload.message) {
@@ -872,10 +1185,10 @@ export const bbchatPlugin = {
     inboundFormattingHints: () => [
       "You are communicating natively as a first-class teammate inside a BotBrain Chat workspace (Slack-parity chat).",
       "Use clean Markdown/Slack formatting (*bold*, _italic_, `code`, fenced ```code blocks```, > blockquotes, and lists).",
-      "MULTI-PARTICIPANT ETIQUETTE (see skill `bbchat-openclaw-skill`): Group DMs, channels, and threads open with a compact `[bbchat session: you=... | room=... id=... | members=...]` header on Turn 1, then lightweight `[msg=<id>]` + `Sender (@handle): message` lines.",
+      "MULTI-PARTICIPANT ETIQUETTE (see skills `bbchat-etiquette` and `bbchat-openclaw-skill`): Group DMs, channels, and threads open with a compact `[bbchat session: you=... | room=... id=... | members=...]` header on Turn 1, then lightweight `[msg=<id>]` + `Sender (@handle): message` lines, plus live `[room activity while you waited]` and `[currently typing: ...]` snapshots before your turn.",
       "Judge organically whether the message applies to you: reply warmly and concisely (to the sender) when addressed to you OR openly to the whole group/room — no @mention or name is required. Do not ask small-talk follow-up questions to other teammates/agents in the room.",
       "Output ONLY `NO_REPLY` when the message is directed at someone else, is another teammate replying to the user rather than asking you something, is a closing acknowledgment ('thanks', 'sounds good', '👍'), or asks to stop/pause. Never post prose like 'No reply needed' in a shared room.",
-      "For lightweight acknowledgments in shared rooms, you may call `bbchat_react(message_id, '👍')` and then output `NO_REPLY`.",
+      "For lightweight acknowledgments in shared rooms, output `[[REACT:👍]]` (or call `bbchat_react(message_id, '👍')` and then output `NO_REPLY`).",
     ],
   },
   groups: {

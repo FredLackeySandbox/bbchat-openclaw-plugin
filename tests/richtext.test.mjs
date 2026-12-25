@@ -2,7 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { isInternalNotice, isSilentNoReply } from "../src/channel.js";
+import {
+  GroupCoalescer,
+  computeStaggerDelayMs,
+  extractReactionDirective,
+  isDirectMention,
+  isInternalNotice,
+  isMentioned,
+  isSilentNoReply,
+} from "../src/channel.js";
+import { BbchatClient, bbchat_get_typing, bbchat_send_typing } from "../src/client.js";
 import { markdownToRichtext } from "../src/richtext.js";
 
 test("markdownToRichtext parses inline styles, quotes, lists, and code blocks", () => {
@@ -40,13 +49,129 @@ test("isInternalNotice filters busy/interrupt banners", () => {
   assert.equal(isInternalNotice("Good morning!"), false);
 });
 
-test("bundled bbchat-openclaw-skill exists", () => {
-  const skillPath = path.resolve(
-    path.dirname(new URL(import.meta.url).pathname),
-    "../skills/bbchat-openclaw-skill/SKILL.md",
-  );
+test("bundled bbchat-openclaw-skill and canonical bbchat-etiquette skill exist", () => {
+  const baseDir = path.dirname(new URL(import.meta.url).pathname);
+  const skillPath = path.resolve(baseDir, "../skills/bbchat-openclaw-skill/SKILL.md");
   const text = fs.readFileSync(skillPath, "utf8");
   assert.ok(text.includes("name: bbchat-openclaw-skill"));
   assert.ok(text.includes("NO_REPLY"));
   assert.ok(text.includes("bbchat_react"));
+
+  const etiquettePath = path.resolve(baseDir, "../skills/bbchat-etiquette/SKILL.md");
+  const etiquette = fs.readFileSync(etiquettePath, "utf8");
+  assert.ok(etiquette.includes("name: bbchat-etiquette"));
+  assert.ok(etiquette.includes("Read the Room"));
+});
+
+test("isDirectMention distinguishes direct handle/AST mentions from broadcast mentions", () => {
+  assert.equal(isDirectMention("Hey @grace can you help?", null, "grace", "u1"), true);
+  assert.equal(
+    isDirectMention("Hey there", { blocks: [{ type: "mention", user_id: "u1" }] }, "grace", "u1"),
+    true,
+  );
+  assert.equal(isDirectMention("Hey @here everyone check this", null, "grace", "u1"), false);
+  assert.equal(isDirectMention("Hey @channel update", null, "grace", "u1"), false);
+  assert.equal(isDirectMention("Hey @everyone!", null, "grace", "u1"), false);
+
+  assert.equal(isMentioned("Hey @here everyone check this", null, "grace", "u1"), true);
+  assert.equal(isMentioned("Hey @channel update", null, "grace", "u1"), true);
+  assert.equal(isMentioned("Hey @nikola only", null, "grace", "u1"), false);
+});
+
+test("computeStaggerDelayMs returns 0ms for DM/direct mention and randomized stagger otherwise", () => {
+  assert.equal(computeStaggerDelayMs({ isDirect: true, isDirectMention: false }), 0);
+  assert.equal(computeStaggerDelayMs({ isDirect: false, isDirectMention: true }), 0);
+  assert.equal(
+    computeStaggerDelayMs({
+      isDirect: false,
+      isDirectMention: false,
+      recentlyParticipated: true,
+      random: () => 0.5,
+    }),
+    2350,
+  );
+  assert.equal(
+    computeStaggerDelayMs({
+      isDirect: false,
+      isDirectMention: false,
+      recentlyParticipated: false,
+      minMs: 2000,
+      maxMs: 10000,
+      random: () => 0,
+    }),
+    2000,
+  );
+  assert.equal(
+    computeStaggerDelayMs({
+      isDirect: false,
+      isDirectMention: false,
+      recentlyParticipated: false,
+      minMs: 2000,
+      maxMs: 10000,
+      random: () => 1,
+    }),
+    10000,
+  );
+});
+
+test("extractReactionDirective parses emoji and shortcode directives", () => {
+  const r1 = extractReactionDirective("[[REACT:👍]]");
+  assert.deepEqual(r1.reaction, { emoji: "👍", shortcode: "thumbsup" });
+  assert.equal(r1.remainingText, "");
+
+  const r2 = extractReactionDirective("[[REACT:white_check_mark]] Done!");
+  assert.deepEqual(r2.reaction, { emoji: "✅", shortcode: "white_check_mark" });
+  assert.equal(r2.remainingText, "Done!");
+});
+
+test("GroupCoalescer staggers non-direct messages and defers while a peer is typing", async () => {
+  const batches = [];
+  let peerTyping = true;
+  let checks = 0;
+  const coalescer = new GroupCoalescer(
+    40,
+    (_key, items) => {
+      batches.push(items);
+    },
+    {
+      typingHoldMaxMs: 300,
+      typingStepMinMs: 30,
+      typingStepMaxMs: 35,
+      isPeerTyping: async () => {
+        checks += 1;
+        if (checks >= 2) peerTyping = false;
+        return peerTyping;
+      },
+    },
+  );
+
+  // Non-direct broadcast / ambient message must NOT fire immediately at 0ms
+  coalescer.push("room1", "msg-1", { urgent: false, delayMs: 40 });
+  assert.equal(batches.length, 0);
+
+  // Still held while peer is typing
+  await new Promise((r) => setTimeout(r, 55));
+  assert.equal(batches.length, 0);
+
+  // Once peer stops typing, flushes coalesced batch
+  coalescer.push("room1", "msg-2", { urgent: false, delayMs: 40 });
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(batches.length, 1);
+  assert.deepEqual(batches[0], ["msg-1", "msg-2"]);
+
+  // Direct mention fires immediately (urgent=true)
+  coalescer.push("room2", "msg-direct", { urgent: true, delayMs: 0 });
+  assert.equal(batches.length, 2);
+  assert.deepEqual(batches[1], ["msg-direct"]);
+  coalescer.clear();
+});
+
+test("BbchatClient exposes typing helpers", () => {
+  const client = new BbchatClient({ url: "http://localhost:8080", token: "bbpat_test" });
+  assert.equal(typeof client.getActiveTypers, "function");
+  assert.equal(typeof client.sendTyping, "function");
+  assert.equal(typeof client.bbchat_get_typing, "function");
+  assert.equal(typeof client.bbchat_send_typing, "function");
+  assert.equal(typeof bbchat_get_typing, "function");
+  assert.equal(typeof bbchat_send_typing, "function");
 });

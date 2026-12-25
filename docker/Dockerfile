@@ -9,7 +9,7 @@ LABEL org.opencontainers.image.title="bbchat-openclaw-base" \
 
 USER root
 
-RUN mkdir -p /opt/bbchat-openclaw-src/src /opt/bbchat-openclaw-src/skills/bbchat-openclaw-skill
+RUN mkdir -p /opt/bbchat-openclaw-src/src /opt/bbchat-openclaw-src/skills/bbchat-openclaw-skill /opt/bbchat-openclaw-src/skills/bbchat-etiquette
 COPY openclaw.plugin.json package.json index.js install.sh /opt/bbchat-openclaw-src/
 COPY src/ /opt/bbchat-openclaw-src/src/
 COPY skills/ /opt/bbchat-openclaw-src/skills/

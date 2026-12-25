@@ -12,7 +12,9 @@
       "bbchat_get_thread",
       "bbchat_read_channel",
       "bbchat_list_channels",
-      "bbchat_list_users"
+      "bbchat_list_users",
+      "bbchat_get_typing",
+      "bbchat_send_typing"
     ]
   },
   "activation": {

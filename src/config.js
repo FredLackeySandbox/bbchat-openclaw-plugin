@@ -109,6 +109,21 @@ export function resolveBbchatAccount(cfg, accountId = DEFAULT_ACCOUNT_ID) {
     10,
   );
 
+  const staggerMinMs = Number.parseInt(
+    String(merged.staggerMinMs ?? process.env.BBCHAT_STAGGER_MIN_MS ?? "2000"),
+    10,
+  );
+
+  const staggerMaxMs = Number.parseInt(
+    String(merged.staggerMaxMs ?? process.env.BBCHAT_STAGGER_MAX_MS ?? "10000"),
+    10,
+  );
+
+  const typingHoldMaxMs = Number.parseInt(
+    String(merged.typingHoldMaxMs ?? process.env.BBCHAT_TYPING_HOLD_MAX_MS ?? "20000"),
+    10,
+  );
+
   return {
     accountId,
     name: merged.name || "BotBrain Chat",
@@ -134,6 +149,9 @@ export function resolveBbchatAccount(cfg, accountId = DEFAULT_ACCOUNT_ID) {
     maxUnmentionedBurst: Number.isFinite(maxUnmentionedBurst) ? maxUnmentionedBurst : 6,
     threadBackfillLimit: Number.isFinite(threadBackfillLimit) ? threadBackfillLimit : 20,
     groupDebounceMs: Number.isFinite(groupDebounceMs) && groupDebounceMs >= 0 ? groupDebounceMs : 2500,
+    staggerMinMs: Number.isFinite(staggerMinMs) && staggerMinMs >= 0 ? staggerMinMs : 2000,
+    staggerMaxMs: Number.isFinite(staggerMaxMs) && staggerMaxMs >= 0 ? staggerMaxMs : 10000,
+    typingHoldMaxMs: Number.isFinite(typingHoldMaxMs) && typingHoldMaxMs >= 0 ? typingHoldMaxMs : 20000,
     homeChannel: String(merged.homeChannel || process.env.BBCHAT_HOME_CHANNEL || "").trim(),
     config: merged,
   };

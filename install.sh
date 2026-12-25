@@ -49,7 +49,8 @@ fi
 
 EXT_DIR="${STATE_DIR}/extensions/bbchat"
 SKILL_DIR="${STATE_DIR}/workspace/skills/bbchat-openclaw-skill"
-mkdir -p "${STATE_DIR}/extensions" "${SKILL_DIR}"
+ETIQUETTE_SKILL_DIR="${STATE_DIR}/workspace/skills/bbchat-etiquette"
+mkdir -p "${STATE_DIR}/extensions" "${SKILL_DIR}" "${ETIQUETTE_SKILL_DIR}"
 
 if [[ -n "$SOURCE_DIR" ]]; then
   rm -rf "$EXT_DIR"
@@ -57,6 +58,9 @@ if [[ -n "$SOURCE_DIR" ]]; then
   cp "${SOURCE_DIR}/openclaw.plugin.json" "${SOURCE_DIR}/package.json" "${SOURCE_DIR}/index.js" "${EXT_DIR}/"
   cp "${SOURCE_DIR}/src/"*.js "${EXT_DIR}/src/"
   cp "${SOURCE_DIR}/skills/bbchat-openclaw-skill/SKILL.md" "${SKILL_DIR}/SKILL.md"
+  if [[ -f "${SOURCE_DIR}/skills/bbchat-etiquette/SKILL.md" ]]; then
+    cp "${SOURCE_DIR}/skills/bbchat-etiquette/SKILL.md" "${ETIQUETTE_SKILL_DIR}/SKILL.md"
+  fi
 else
   if [[ -d "${EXT_DIR}/.git" ]]; then
     git -C "$EXT_DIR" pull --ff-only
@@ -66,6 +70,9 @@ else
   fi
   if [[ -f "${EXT_DIR}/skills/bbchat-openclaw-skill/SKILL.md" ]]; then
     cp "${EXT_DIR}/skills/bbchat-openclaw-skill/SKILL.md" "${SKILL_DIR}/SKILL.md"
+  fi
+  if [[ -f "${EXT_DIR}/skills/bbchat-etiquette/SKILL.md" ]]; then
+    cp "${EXT_DIR}/skills/bbchat-etiquette/SKILL.md" "${ETIQUETTE_SKILL_DIR}/SKILL.md"
   fi
 fi
 
