@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
@@ -11,7 +12,16 @@ import {
   isMentioned,
   isSilentNoReply,
 } from "../src/channel.js";
-import { BbchatClient, bbchat_get_typing, bbchat_send_typing } from "../src/client.js";
+import {
+  BBCHAT_CLIENT_ID,
+  BbchatClient,
+  bbchat_get_typing,
+  bbchat_send_typing,
+  buildWsHelloFrame,
+  loadInstallationId,
+  normalizeInstallationId,
+  saveInstallationId,
+} from "../src/client.js";
 import { markdownToRichtext } from "../src/richtext.js";
 
 test("markdownToRichtext parses inline styles, quotes, lists, and code blocks", () => {
@@ -174,4 +184,49 @@ test("BbchatClient exposes typing helpers", () => {
   assert.equal(typeof client.bbchat_send_typing, "function");
   assert.equal(typeof bbchat_get_typing, "function");
   assert.equal(typeof bbchat_send_typing, "function");
+});
+
+test("Client identification, installation ID persistence, and WS hello frame", () => {
+  assert.equal(BBCHAT_CLIENT_ID, "bbchat-openclaw/0.1.0");
+  assert.equal(normalizeInstallationId("  k7m9p2x4qr\n"), "K7M9P2X4QR");
+  assert.equal(normalizeInstallationId("short"), null);
+  assert.equal(normalizeInstallationId("bad-id!"), null);
+  assert.equal(normalizeInstallationId("A".repeat(17)), null);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bbchat-openclaw-test-"));
+  try {
+    assert.equal(loadInstallationId({ stateDir: tmpDir }), null);
+    assert.equal(saveInstallationId("k7m9p2x4qr", { stateDir: tmpDir }), "K7M9P2X4QR");
+    assert.equal(
+      fs.readFileSync(path.join(tmpDir, ".bbchat-installation-id"), "utf8").trim(),
+      "K7M9P2X4QR",
+    );
+    assert.equal(loadInstallationId({ stateDir: tmpDir }), "K7M9P2X4QR");
+    assert.equal(
+      loadInstallationId({ stateDir: tmpDir, envOverride: "abc12345" }),
+      "ABC12345",
+    );
+
+    const client = new BbchatClient({
+      url: "http://localhost:8080",
+      token: "bbpat_test",
+      stateDir: tmpDir,
+    });
+    const hdrs = client.headers();
+    assert.equal(hdrs["X-BBChat-Client"], "bbchat-openclaw/0.1.0");
+    assert.equal(hdrs["User-Agent"], "bbchat-openclaw/0.1.0");
+    assert.equal(hdrs["X-BBChat-Installation-Id"], "K7M9P2X4QR");
+    assert.deepEqual(client.buildHelloFrame(), {
+      type: "hello",
+      client: "bbchat-openclaw/0.1.0",
+      installation_id: "K7M9P2X4QR",
+    });
+
+    assert.deepEqual(buildWsHelloFrame(BBCHAT_CLIENT_ID, null), {
+      type: "hello",
+      client: "bbchat-openclaw/0.1.0",
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

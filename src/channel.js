@@ -351,7 +351,11 @@ async function monitorBbchatAccount(ctx) {
     return;
   }
 
-  const client = new BbchatClient({ url: account.url, token: account.token });
+  const client = new BbchatClient({
+    url: account.url,
+    token: account.token,
+    installationId: account.installationId,
+  });
 
   // Authenticate and warm caches
   const who = await client.whoami();
@@ -1068,6 +1072,9 @@ async function monitorBbchatAccount(ctx) {
         ws.addEventListener("open", () => {
           activeWs = ws;
           delayMs = 2000;
+          try {
+            ws.send(JSON.stringify(client.buildHelloFrame()));
+          } catch {}
           log.info?.(`[bbchat:${account.accountId}] WebSocket live for @${botHandle}`);
           ctx.setStatus?.({
             accountId: account.accountId,
@@ -1225,7 +1232,11 @@ export const bbchatPlugin = {
         return { channel: "bbchat", ok: true, messageId: "" };
       }
       const account = resolveBbchatAccount(cfg, accountId || DEFAULT_ACCOUNT_ID);
-      const client = new BbchatClient({ url: account.url, token: account.token });
+      const client = new BbchatClient({
+    url: account.url,
+    token: account.token,
+    installationId: account.installationId,
+  });
       const channelId = await resolveChannelIdByTarget(client, to);
       if (!channelId) {
         throw new Error(`BotBrain Chat target not found: ${to}`);

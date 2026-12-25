@@ -153,6 +153,7 @@ export function resolveBbchatAccount(cfg, accountId = DEFAULT_ACCOUNT_ID) {
     staggerMaxMs: Number.isFinite(staggerMaxMs) && staggerMaxMs >= 0 ? staggerMaxMs : 10000,
     typingHoldMaxMs: Number.isFinite(typingHoldMaxMs) && typingHoldMaxMs >= 0 ? typingHoldMaxMs : 20000,
     homeChannel: String(merged.homeChannel || process.env.BBCHAT_HOME_CHANNEL || "").trim(),
+    installationId: String(merged.installationId || process.env.BBCHAT_INSTALLATION_ID || "").trim(),
     config: merged,
   };
 }

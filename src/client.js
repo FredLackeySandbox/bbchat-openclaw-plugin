@@ -1,5 +1,59 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { markdownToRichtext } from "./richtext.js";
+
+export const BBCHAT_CLIENT_ID = "bbchat-openclaw/0.1.0";
+export const INSTALLATION_ID_FILENAME = ".bbchat-installation-id";
+const INSTALLATION_ID_RE = /^[A-Za-z0-9]{6,16}$/;
+
+export function normalizeInstallationId(raw) {
+  if (!raw) return null;
+  const cleaned = String(raw).trim().toUpperCase();
+  return INSTALLATION_ID_RE.test(cleaned) ? cleaned : null;
+}
+
+export function resolveOpenClawStateDir(explicitDir = "") {
+  const dir = String(explicitDir || process.env.OPENCLAW_STATE_DIR || "").trim();
+  return dir || path.join(os.homedir(), ".openclaw");
+}
+
+export function loadInstallationId({ stateDir = "", envOverride = "" } = {}) {
+  for (const candidate of [envOverride, process.env.BBCHAT_INSTALLATION_ID]) {
+    const norm = normalizeInstallationId(candidate);
+    if (norm) return norm;
+  }
+  try {
+    const filePath = path.join(resolveOpenClawStateDir(stateDir), INSTALLATION_ID_FILENAME);
+    if (fs.existsSync(filePath)) {
+      return normalizeInstallationId(fs.readFileSync(filePath, "utf8"));
+    }
+  } catch {
+    // Ignore read errors
+  }
+  return null;
+}
+
+export function saveInstallationId(raw, { stateDir = "" } = {}) {
+  const norm = normalizeInstallationId(raw);
+  if (!norm) return null;
+  try {
+    const dir = resolveOpenClawStateDir(stateDir);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, INSTALLATION_ID_FILENAME), `${norm}\n`, "utf8");
+  } catch {
+    // Ignore write errors in read-only environments
+  }
+  return norm;
+}
+
+export function buildWsHelloFrame(clientId = BBCHAT_CLIENT_ID, installationId = null) {
+  const frame = { type: "hello", client: clientId };
+  const norm = normalizeInstallationId(installationId);
+  if (norm) frame.installation_id = norm;
+  return frame;
+}
 
 export const COMMON_EMOJI_SHORTCODES = {
   "👍": "+1",
@@ -20,17 +74,38 @@ export const COMMON_EMOJI_SHORTCODES = {
 };
 
 export class BbchatClient {
-  constructor({ url, token }) {
+  constructor({ url, token, installationId = "", stateDir = "" }) {
     this.baseUrl = String(url || "").trim().replace(/\/+$/, "");
     this.token = String(token || "").trim();
+    this.stateDir = String(stateDir || "").trim();
+    this.installationId = loadInstallationId({
+      stateDir: this.stateDir,
+      envOverride: installationId,
+    });
+  }
+
+  captureInstallationId(raw) {
+    if (this.installationId) return;
+    const norm = saveInstallationId(raw, { stateDir: this.stateDir });
+    if (norm) this.installationId = norm;
+  }
+
+  buildHelloFrame() {
+    return buildWsHelloFrame(BBCHAT_CLIENT_ID, this.installationId);
   }
 
   headers() {
-    return {
+    const hdrs = {
       Authorization: `Bearer ${this.token}`,
       Accept: "application/json",
       "Content-Type": "application/json",
+      "X-BBChat-Client": BBCHAT_CLIENT_ID,
+      "User-Agent": BBCHAT_CLIENT_ID,
     };
+    if (this.installationId) {
+      hdrs["X-BBChat-Installation-Id"] = this.installationId;
+    }
+    return hdrs;
   }
 
   async request(method, path, body = undefined) {
@@ -40,6 +115,7 @@ export class BbchatClient {
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(25_000),
     });
+    this.captureInstallationId(res.headers.get("x-bbchat-installation-id"));
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new Error(`BotBrain Chat ${method} ${path} failed (${res.status}): ${text.slice(0, 300)}`);
@@ -50,7 +126,9 @@ export class BbchatClient {
   }
 
   async whoami() {
-    return this.request("GET", "/v1/auth/whoami");
+    const data = await this.request("GET", "/v1/auth/whoami");
+    this.captureInstallationId(data?.installation_id);
+    return data;
   }
 
   async listChannels({ query = "", kind = "", limit = 100 } = {}) {

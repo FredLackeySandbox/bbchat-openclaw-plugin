@@ -6,7 +6,11 @@ function makeClient(cfg) {
   if (!account.configured) {
     throw new Error("BotBrain Chat credentials not configured (set channels.bbchat or BBCHAT_URL + BBCHAT_TOKEN)");
   }
-  return new BbchatClient({ url: account.url, token: account.token });
+  return new BbchatClient({
+    url: account.url,
+    token: account.token,
+    installationId: account.installationId,
+  });
 }
 
 function compactMsg(m) {
